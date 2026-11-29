@@ -1,6 +1,9 @@
-3# flypi
+# flypi
 
 **Fly ArduPilot and PX4 drones from a Raspberry Pi with a few lines of Python.**
+<p align="center">
+  <img src="docs/flypi-demo.gif" alt="flypi demo: install, connect, take off, fly and land in ArduPilot SITL" width="760">
+</p>
 
 [![CI](https://github.com/kestrel-research/flypi/actions/workflows/ci.yml/badge.svg)](https://github.com/kestrel-research/flypi/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/flypi.svg)](https://pypi.org/project/flypi/)
