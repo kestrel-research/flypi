@@ -185,9 +185,10 @@ def test_status_messages_are_collected(fly):
         description="status text",
     )
 
+
 def test_set_mode_unknown_suggests_close_match(fly):
     drone, _ = fly()
-    with pytest.raises(flypi.ModeError, match='Did you mean "LOITER"\\?'):
+    with pytest.raises(flypi.ModeError, match=r"Did you mean 'LOITER'\?"):
         drone.set_mode("lotier")
     with pytest.raises(flypi.ModeError) as exc_info:
         drone.set_mode("BANANA")
