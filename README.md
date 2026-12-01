@@ -135,6 +135,8 @@ print(f"GPS fix {t.gps.fix_type}, {t.gps.satellites} satellites")
 
 Values the vehicle has not reported yet are `None`.
 
+To log or send a snapshot, `t.to_dict()` returns a nested dict that `json.dumps` accepts.
+
 ### Going somewhere
 
 ```python

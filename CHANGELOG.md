@@ -7,6 +7,8 @@ All notable changes to flypi are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `Telemetry.to_dict()`: the snapshot as a nested, JSON-serialisable dict for logging or
+  sending over a socket. Derived properties such as `gps.has_3d_fix` are not included.
 - `Position.distance_to(lat, lon)`: horizontal distance in metres from a position to a point,
   or `None` if the position has no `lat`/`lon` yet. The haversine helper now lives in
   `flypi._geo` and is shared with `Drone.goto()`.

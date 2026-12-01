@@ -7,7 +7,8 @@ reported yet are ``None``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from ._geo import distance_m
 
@@ -114,3 +115,17 @@ class Telemetry:
     attitude: Attitude = field(default_factory=Attitude)
     battery: Battery = field(default_factory=Battery)
     gps: GPS = field(default_factory=GPS)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the snapshot as a nested dict that ``json.dumps`` can serialise.
+
+        Keys are the field names of ``Telemetry`` and of ``position``, ``velocity``,
+        ``attitude``, ``battery`` and ``gps``. Values the vehicle has not reported yet
+        are ``None``. Derived properties such as ``gps.has_3d_fix`` are not included,
+        so the dict holds exactly the data received from the vehicle.
+
+        Example:
+            >>> json.dumps(drone.telemetry.to_dict())  # doctest: +SKIP
+            '{"armed": false, "mode": "STABILIZE", ...}'
+        """
+        return asdict(self)
