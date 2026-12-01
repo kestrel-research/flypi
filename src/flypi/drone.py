@@ -25,7 +25,6 @@ from typing import Any
 
 
 from pymavlink import mavutil
-
 from . import modes as _modes
 from ._geo import EARTH_RADIUS as _EARTH_RADIUS
 from ._geo import distance_m as _distance_m
