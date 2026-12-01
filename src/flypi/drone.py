@@ -14,6 +14,7 @@ acknowledgement, and (optionally) waits until the vehicle has actually done it.
 from __future__ import annotations
 
 import contextlib
+import difflib
 import logging
 import math
 import threading
@@ -22,8 +23,8 @@ from collections import deque
 from collections.abc import Callable
 from typing import Any
 
-from pymavlink import mavutil
 
+from pymavlink import mavutil
 from . import modes as _modes
 from ._geo import EARTH_RADIUS as _EARTH_RADIUS
 from ._geo import distance_m as _distance_m
@@ -307,10 +308,13 @@ class Drone:
         try:
             params = _modes.set_mode_params(self._autopilot_id, self._mav_type, name)
         except KeyError:
+            matches = difflib.get_close_matches(name, self.available_modes, n=1)
+            suggestion = f" Did you mean '{matches[0]}'?" if matches else ""
             raise ModeError(
-                f"Unknown mode {mode!r} for this {self.autopilot} vehicle. "
+                f"Unknown mode {mode!r} for this {self.autopilot} vehicle.{suggestion} "
                 f"Available modes: {', '.join(self.available_modes) or 'none'}"
             ) from None
+
         if self.mode == name:
             return
         self._command_long(mavlink.MAV_CMD_DO_SET_MODE, params)
