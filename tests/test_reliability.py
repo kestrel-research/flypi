@@ -234,7 +234,7 @@ def test_connection_lost_during_takeoff(fly):
 
 
 def test_failsafe_mode_change_interrupts_takeoff(fly):
-    drone, vehicle = fly(climb_rate=1.0)
+    drone, vehicle = fly(climb_rate=1.0, descent_rate=0.5)
     drone.wait_ready(timeout=5)
     drone.arm()
 
