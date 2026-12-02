@@ -61,6 +61,9 @@ same way, and a few failure cases now raise clearer errors sooner.
 - Telemetry stream requests (`MAV_CMD_SET_MESSAGE_INTERVAL`) are now confirmed.
   Refusals are logged rather than ignored, and a vehicle that never answers them
   delays `connect()` by about 2 s at most.
+  - Windows: a `ConnectionResetError` from UDP no longer crashes `connect()` or the link
+  thread, and the test suite's fake vehicle uses its own source port so `udpout` does not
+  bind to the same port as flypi.
 
 ### Changed
 - `CommandTimeout`, `ConnectionLost` and `WaitTimeout` messages now say what to check
