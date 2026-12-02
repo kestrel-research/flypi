@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in flypi does not behave as documented
+labels: [bug]
+body:
+  - type: input
+    id: flypi-version
+    attributes:
+      label: flypi version
+      description: Output of `python -c "import flypi; print(flypi.__version__)"`
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.12.3"
+    validations:
+      required: true
+  - type: input
+    id: os-board
+    attributes:
+      label: OS / board
+      description: Operating system, or the board for an onboard computer
+      placeholder: "Raspberry Pi 4, Bookworm"
+    validations:
+      required: true
+  - type: input
+    id: autopilot
+    attributes:
+      label: Autopilot and firmware
+      placeholder: "ArduPilot Copter 4.5 / PX4 1.15"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection string type
+      options:
+        - UDP
+        - TCP
+        - Serial
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: SITL or real vehicle
+      options:
+        - SITL (simulator)
+        - Real vehicle
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: Minimal script
+      description: The smallest script that shows the problem
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: exception
+    attributes:
+      label: Full exception text
+      description: Include the `PreArm:` messages from the vehicle if there are any, they help a lot
+      render: text
+    validations:
+      required: true
