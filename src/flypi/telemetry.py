@@ -47,14 +47,15 @@ class Position:
 
 @dataclass(frozen=True)
 class Velocity:
-    """Velocity in the local North-East-Down frame, in m/s.
+    """Velocity in m/s. north, east and down are in the local North-East-Down frame.
 
     Attributes:
         north: Speed north, in m/s (GLOBAL_POSITION_INT).
         east: Speed east, in m/s (GLOBAL_POSITION_INT).
         down: Speed down, in m/s (GLOBAL_POSITION_INT). Positive means descending.
         groundspeed: Horizontal speed over the ground, in m/s (VFR_HUD).
-        airspeed: Airspeed, in m/s (VFR_HUD).
+        airspeed: Airspeed, in m/s (VFR_HUD). On a copter without an airspeed sensor it is an
+            estimate from the autopilot, not a measurement.
         climb_rate: Climb rate, in m/s (VFR_HUD). Positive means climbing, the opposite
             sign to ``down``.
     """
@@ -72,8 +73,10 @@ class Attitude:
     """Vehicle attitude in degrees.
 
     Attributes:
-        roll: Roll in degrees. Positive means the right wing is down.
-        pitch: Pitch in degrees. Positive means the nose is up.
+        roll: Roll in degrees, -180 to 180 as the autopilot reports it. Positive means the right
+            wing is down.
+        pitch: Pitch in degrees, -180 to 180 as the autopilot reports it (within -90 to 90 in
+            normal flight). Positive means the nose is up.
         yaw: Heading of the nose in degrees, 0 to 360, 0 = north. The autopilot sends
             it in radians between -pi and pi; it is wrapped to 0 to 360.
     """
