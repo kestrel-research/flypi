@@ -95,8 +95,13 @@ def test_concurrent_commands_from_two_threads(fly):
     def worker(mode: str) -> None:
         try:
             for _ in range(3):
-                drone.set_mode(mode)
-                drone.set_mode("STABILIZE")
+                # The other thread may change the mode first, so a wait can
+                # time out; that is the expected outcome of this race.
+                try:
+                    drone.set_mode(mode)
+                    drone.set_mode("STABILIZE")
+                except flypi.WaitTimeout:
+                    pass
         except BaseException as exc:  # pragma: no cover - reported below
             errors.append(exc)
 
@@ -114,6 +119,9 @@ def test_concurrent_commands_from_two_threads(fly):
         t.start()
     for t in threads:
         t.join(timeout=30)
+    for t in threads:
+        t.join(timeout=30)
+    assert not any(t.is_alive() for t in threads), "a worker thread did not finish"
     assert not errors
 
 
