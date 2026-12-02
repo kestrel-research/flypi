@@ -119,6 +119,9 @@ def test_concurrent_commands_from_two_threads(fly):
         t.start()
     for t in threads:
         t.join(timeout=30)
+    for t in threads:
+        t.join(timeout=30)
+    assert not any(t.is_alive() for t in threads), "a worker thread did not finish"
     assert not errors
 
 
