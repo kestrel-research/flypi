@@ -2,6 +2,13 @@ name: Bug report
 description: Something in flypi does not behave as documented
 labels: [bug]
 body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Many flypi bugs raise no exception (wrong telemetry, the drone going somewhere unexpected, a hang), so describe what you saw and what you expected instead
+    validations:
+      required: true
   - type: input
     id: flypi-version
     attributes:
@@ -64,7 +71,7 @@ body:
     id: exception
     attributes:
       label: Full exception text
-      description: Include the `PreArm:` messages from the vehicle if there are any, they help a lot
+      description: If there was one. Include any `PreArm:` messages from the vehicle
       render: text
     validations:
-      required: true
+      required: false
