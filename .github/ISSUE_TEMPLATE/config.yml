@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and usage
+    url: https://github.com/kestrel-research/flypi#readme
+    about: Read the README first; setup needs no simulator
