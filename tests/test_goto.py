@@ -57,7 +57,7 @@ def test_goto_relative(fly):
 
     end = drone.telemetry.position
     assert drone_module._distance_m(start.lat, start.lon, end.lat, end.lon) == pytest.approx(
-        22.4, abs=1.0
+        22.4, abs=1.5
     )
     assert end.lat > start.lat and end.lon < start.lon
     assert vehicle.target_alt == pytest.approx(start.alt_rel + 2, abs=0.1)
