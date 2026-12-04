@@ -16,6 +16,8 @@ All notable changes to flypi are documented here. The format follows
 ### Fixed
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
+## [0.2.0] - 2026-11-28
+
 ### Added
 - `Drone.goto(lat, lon, altitude=None, *, groundspeed=None, wait=True, tolerance=1.0,
   timeout=120.0)`: fly to a global position (altitude above home) and wait until the
