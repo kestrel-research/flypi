@@ -8,10 +8,12 @@ connecting, telemetry, mode changes, arming, takeoff, landing and goto.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import socket
 import threading
 import time
+from typing import Any
 
 from pymavlink import mavutil
 
@@ -37,6 +39,39 @@ def free_udp_port() -> int:
 
 def px4_custom_mode(main: int, sub: int = 0) -> int:
     return (main << 16) | (sub << 24)
+
+
+class _UdpLink:
+    """Fake vehicle's UDP link, on its own source port.
+
+    Windows udpout binds to the destination port, so flypi and the fake vehicle would share it.
+    """
+
+    def __init__(self, port: int) -> None:
+        self.port = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.port.bind(("127.0.0.1", 0))
+        self.port.connect(("127.0.0.1", port))
+        self.port.setblocking(False)
+        self.mav = mavlink.MAVLink(self, srcSystem=1, srcComponent=1)
+
+    def write(self, buf: bytes) -> None:
+        with contextlib.suppress(OSError):
+            self.port.send(buf)
+
+    def recv_match(
+        self, blocking: bool = False, type: str | None = None, timeout: float | None = None
+    ) -> Any:
+        while True:
+            try:
+                data = self.port.recv(65535)
+            except (BlockingIOError, ConnectionResetError, ConnectionRefusedError):
+                return None
+            for msg in self.mav.parse_buffer(data) or []:
+                if type is None or msg.get_type() == type:
+                    return msg
+
+    def close(self) -> None:
+        self.port.close()
 
 
 class FakeVehicle(threading.Thread):
@@ -110,9 +145,7 @@ class FakeVehicle(threading.Thread):
         self.commands_received: list[int] = []
 
         self._halt = threading.Event()
-        self.conn = mavutil.mavlink_connection(
-            f"udpout:127.0.0.1:{port}", source_system=1, source_component=1
-        )
+        self.conn = _UdpLink(port)
         self._gcs = mavlink.MAVLink(self.conn, srcSystem=255, srcComponent=190)
         self._gimbal = mavlink.MAVLink(self.conn, srcSystem=1, srcComponent=154)
 

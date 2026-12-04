@@ -649,9 +649,13 @@ class Drone:
                     self._send(_send_gcs_heartbeat)
                     next_heartbeat = now + _HEARTBEAT_PERIOD
                 msg = self._link.recv_match(blocking=True, timeout=0.1)
-            except Exception:
+            except Exception as exc:
                 if self._closed:  # close() ran on another thread mid-read
                     break  # type: ignore[unreachable]
+                if isinstance(exc, ConnectionResetError) and isinstance(self._link, mavutil.mavudp):
+                    # Windows reports a UDP send to a closed port as a reset on the next recv.
+                    # That is not a real link failure, so retry at once instead of sleeping.
+                    continue
                 log.warning("MAVLink link error; retrying", exc_info=True)
                 time.sleep(0.2)
                 continue
@@ -1219,7 +1223,13 @@ def _wait_for_vehicle(
             with contextlib.suppress(OSError):
                 _send_gcs_heartbeat(link.mav)
             next_heartbeat = now + _HEARTBEAT_PERIOD
-        msg = link.recv_match(type="HEARTBEAT", blocking=True, timeout=min(0.5, deadline - now))
+        try:
+            msg = link.recv_match(type="HEARTBEAT", blocking=True, timeout=min(0.5, deadline - now))
+        except ConnectionResetError:
+            # Windows raises this on UDP after a send to a closed port. It is not a real
+            # link failure here, so keep waiting until the deadline.
+            time.sleep(0.05)
+            continue
         if msg is None or not _is_vehicle_heartbeat(msg):
             continue
         if target_system is None or msg.get_srcSystem() == target_system:

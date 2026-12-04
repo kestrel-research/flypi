@@ -13,6 +13,9 @@ All notable changes to flypi are documented here. The format follows
   or `None` if the position has no `lat`/`lon` yet. The haversine helper now lives in
   `flypi._geo` and is shared with `Drone.goto()`.
 
+### Fixed
+- Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
