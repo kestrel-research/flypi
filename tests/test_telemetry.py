@@ -105,4 +105,3 @@ def test_home_position_fetched_during_wait_ready(fly):
     assert home.lat == pytest.approx(-35.363261)
     assert home.lon == pytest.approx(149.16523)
     assert home.alt_msl == pytest.approx(100.0)
-

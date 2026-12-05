@@ -745,7 +745,7 @@ class Drone:
                 mavlink.MAV_CMD_REQUEST_MESSAGE,
                 (mavlink.MAVLINK_MSG_ID_HOME_POSITION,),
                 timeout=1.0,
-                retries=1,
+                retries=0,
                 explain=False,
             )
         except (CommandRejected, CommandTimeout):
