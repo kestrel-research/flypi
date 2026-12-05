@@ -60,3 +60,49 @@ def test_to_dict_of_live_telemetry_round_trips_through_json(fly):
     assert d["position"]["lat"] == pytest.approx(-35.363261)
     assert d["battery"]["remaining"] == 87
     assert d["gps"]["fix_type"] == 3
+
+
+def test_home_position_none_before_arrival_and_requested_on_wait_ready(fly):
+    drone, vehicle = fly(has_home=False)
+    assert drone.home is None
+
+    # wait_ready requests HOME_POSITION, which is refused while the vehicle has none yet.
+    drone.wait_ready(timeout=5)
+    assert drone.home is None
+
+    # Arming sets and sends HOME_POSITION.
+    drone.arm()
+    drone.wait_until(lambda _: drone.home is not None, timeout=3, description="home position")
+    home = drone.home
+    assert home is not None
+    assert home.lat == pytest.approx(-35.363261)
+    assert home.lon == pytest.approx(149.16523)
+    assert home.alt_msl == pytest.approx(100.0)
+    assert drone.telemetry.position.distance_to(home.lat, home.lon) == pytest.approx(0.0, abs=1.0)
+    assert home.distance_to(home.lat, home.lon) == pytest.approx(0.0, abs=1e-6)
+
+    # A subsequent HOME_POSITION replaces the previous value (e.g. re-arming elsewhere).
+    vehicle.send_home_position(lat=-35.3640, lon=149.1660, alt_msl=112.5)
+    drone.wait_until(
+        lambda _: drone.home is not None and abs(drone.home.alt_msl - 112.5) < 0.01,
+        timeout=3,
+        description="updated home position",
+    )
+    updated = drone.home
+    assert updated is not None
+    assert updated.lat == pytest.approx(-35.3640)
+    assert updated.lon == pytest.approx(149.1660)
+    assert updated.alt_msl == pytest.approx(112.5)
+
+
+def test_home_position_fetched_during_wait_ready(fly):
+    drone, _ = fly()
+    assert drone.home is None
+
+    drone.wait_ready(timeout=5)
+    home = drone.home
+    assert home is not None
+    assert home.lat == pytest.approx(-35.363261)
+    assert home.lon == pytest.approx(149.16523)
+    assert home.alt_msl == pytest.approx(100.0)
+
