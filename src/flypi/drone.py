@@ -39,7 +39,7 @@ from .errors import (
     NotArmedError,
     WaitTimeout,
 )
-from .telemetry import GPS, Attitude, Battery, Position, Telemetry, Velocity
+from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry, Velocity
 
 mavlink = mavutil.mavlink
 log = logging.getLogger("flypi")
@@ -188,6 +188,7 @@ class Drone:
         self._system_status: str | None = None
         self._last_heartbeat = time.monotonic()
         self._position: dict[str, float | None] = {}
+        self._home: HomePosition | None = None
         self._velocity: dict[str, float | None] = {}
         self._attitude: dict[str, float | None] = {}
         self._battery: dict[str, Any] = {}
@@ -233,6 +234,18 @@ class Drone:
         """An immutable snapshot of the latest telemetry."""
         with self._cond:
             return self._snapshot()
+
+    @property
+    def home(self) -> HomePosition | None:
+        """The vehicle's home (launch) position, or ``None`` until reported.
+
+        Contains ``lat``, ``lon`` (degrees) and ``alt_msl`` (metres above mean
+        sea level). Requested automatically during :meth:`wait_ready` and
+        updated whenever the autopilot sends a new ``HOME_POSITION`` message
+        (for example when arming).
+        """
+        with self._cond:
+            return self._home
 
     @property
     def armed(self) -> bool:
@@ -290,7 +303,18 @@ class Drone:
         what = "the vehicle to be ready to arm"
         if require_gps:
             what += " (pre-arm checks + 3D GPS fix)"
-        return self._wait(lambda: self._is_armable(require_gps), timeout, what)
+        snapshot = self._wait(lambda: self._is_armable(require_gps), timeout, what)
+        with self._cond:
+            needs_home = self._home is None
+        if needs_home and self._request_home():
+            deadline = time.monotonic() + 0.5
+            with self._cond:
+                while self._home is None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or self._closed:
+                        break
+                    self._cond.wait(min(remaining, 0.05))
+        return snapshot
 
     def set_mode(self, mode: str, *, timeout: float = 5.0) -> None:
         """Change flight mode and wait until the vehicle reports it.
@@ -713,6 +737,20 @@ class Drone:
             self._send(
                 lambda mav: mav.request_data_stream_send(ts, tc, mavlink.MAV_DATA_STREAM_ALL, 4, 1)
             )
+
+    def _request_home(self) -> bool:
+        """Ask the vehicle for HOME_POSITION; return True if acknowledged."""
+        try:
+            self._command_long(
+                mavlink.MAV_CMD_REQUEST_MESSAGE,
+                (mavlink.MAVLINK_MSG_ID_HOME_POSITION,),
+                timeout=1.0,
+                retries=0,
+                explain=False,
+            )
+        except (CommandRejected, CommandTimeout):
+            return False
+        return True
 
     def _goto_ardupilot(self, lat: float, lon: float, alt_rel: float) -> None:
         """Send a GUIDED position target and confirm it by reading it back."""
@@ -1150,6 +1188,12 @@ class Drone:
             self._handle_statustext(msg)
         elif mtype == "POSITION_TARGET_GLOBAL_INT":
             self._position_target = (time.monotonic(), msg)
+        elif mtype == "HOME_POSITION":
+            self._home = HomePosition(
+                lat=msg.latitude / 1e7,
+                lon=msg.longitude / 1e7,
+                alt_msl=msg.altitude / 1000.0,
+            )
         elif mtype == "COMMAND_ACK" and self._ack_is_for_us(msg):
             self._acks[msg.command] = msg
 

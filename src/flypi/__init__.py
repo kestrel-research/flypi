@@ -24,7 +24,7 @@ from .errors import (
     NotArmedError,
     WaitTimeout,
 )
-from .telemetry import GPS, Attitude, Battery, Position, Telemetry, Velocity
+from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry, Velocity
 
 __all__ = [
     "DEFAULT_ADDRESS",
@@ -38,6 +38,7 @@ __all__ = [
     "Drone",
     "FlightInterrupted",
     "FlypiError",
+    "HomePosition",
     "ModeError",
     "NotArmedError",
     "Position",
