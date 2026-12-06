@@ -46,6 +46,25 @@ class Position:
 
 
 @dataclass(frozen=True)
+class HomePosition:
+    """The vehicle's home (launch) position, reported via ``HOME_POSITION``.
+
+    Attributes:
+        lat: Latitude in degrees.
+        lon: Longitude in degrees.
+        alt_msl: Altitude above mean sea level, in metres.
+    """
+
+    lat: float
+    lon: float
+    alt_msl: float
+
+    def distance_to(self, lat: float, lon: float) -> float:
+        """Horizontal distance in metres from home to ``lat``, ``lon``."""
+        return distance_m(self.lat, self.lon, lat, lon)
+
+
+@dataclass(frozen=True)
 class Velocity:
     """Velocity in the local North-East-Down frame, in m/s.
 

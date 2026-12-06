@@ -7,6 +7,9 @@ All notable changes to flypi are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `Drone.home` and `HomePosition`: exposes the vehicle's home (launch) position (`lat`, `lon`,
+  `alt_msl`), requested via `MAV_CMD_REQUEST_MESSAGE` (`HOME_POSITION`) during `wait_ready()`
+  and updated whenever a new `HOME_POSITION` message arrives.
 - `Telemetry.to_dict()`: the snapshot as a nested, JSON-serialisable dict for logging or
   sending over a socket. Derived properties such as `gps.has_3d_fix` are not included.
 - `Position.distance_to(lat, lon)`: horizontal distance in metres from a position to a point,

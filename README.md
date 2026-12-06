@@ -81,6 +81,7 @@ stations, gimbals and cameras. If nothing is heard within `timeout`, you get a
 | Call | What it does |
 |---|---|
 | `drone.telemetry` | Immutable snapshot: `armed`, `mode`, `position`, `velocity`, `attitude`, `battery`, `gps`, `heartbeat_age` |
+| `drone.home` | Vehicle's home position (`lat`, `lon`, `alt_msl`), or `None` until reported |
 | `drone.wait_ready(require_gps=True)` | Wait until the vehicle is ready to arm |
 | `drone.set_mode("LOITER")` | Change flight mode and confirm it |
 | `drone.arm()` / `drone.disarm()` | Arm or disarm and confirm it |
@@ -134,6 +135,14 @@ print(f"GPS fix {t.gps.fix_type}, {t.gps.satellites} satellites")
 ```
 
 Values the vehicle has not reported yet are `None`.
+
+`drone.home` exposes the vehicle's home (launch) position (`lat`, `lon`, `alt_msl`), or `None` until reported (it is requested automatically during `wait_ready()` and updated whenever a new `HOME_POSITION` arrives):
+
+```python
+home = drone.home
+if home and drone.telemetry.position.distance_to(home.lat, home.lon) > 50:
+    drone.return_to_launch()
+```
 
 To log or send a snapshot, `t.to_dict()` returns a nested dict that `json.dumps` accepts.
 

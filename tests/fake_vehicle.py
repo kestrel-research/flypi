@@ -99,6 +99,7 @@ class FakeVehicle(threading.Thread):
         ignore_position_targets: bool = False,
         echo_frame: int = mavlink.MAV_FRAME_GLOBAL,
         drop_position_targets: int = 0,
+        has_home: bool = True,
     ) -> None:
         super().__init__(daemon=True)
         self.port = port
@@ -130,6 +131,9 @@ class FakeVehicle(threading.Thread):
 
         self.armed = False
         self.custom_mode = px4_custom_mode(PX4_POSCTL) if self.px4 else APM_MODES["STABILIZE"]
+        self.has_home = has_home
+        self.home_lat = HOME_LAT
+        self.home_lon = HOME_LON
         self.home_amsl = 100.0
         self.rel_alt = 0.0
         self.target_alt: float | None = None
@@ -184,6 +188,31 @@ class FakeVehicle(threading.Thread):
 
     def statustext(self, text: str) -> None:
         self.conn.mav.statustext_send(mavlink.MAV_SEVERITY_CRITICAL, text.encode())
+
+    def send_home_position(
+        self,
+        lat: float | None = None,
+        lon: float | None = None,
+        alt_msl: float | None = None,
+    ) -> None:
+        if lat is not None:
+            self.home_lat = lat
+        if lon is not None:
+            self.home_lon = lon
+        if alt_msl is not None:
+            self.home_amsl = alt_msl
+        self.conn.mav.home_position_send(
+            round(self.home_lat * 1e7),
+            round(self.home_lon * 1e7),
+            int(self.home_amsl * 1000),
+            0.0,
+            0.0,
+            0.0,
+            [1.0, 0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+        )
 
     def _ack(self, command: int, result: int) -> None:
         if self.ack_delay:
@@ -364,6 +393,11 @@ class FakeVehicle(threading.Thread):
         if cmd == mavlink.MAV_CMD_SET_MESSAGE_INTERVAL:
             return mavlink.MAV_RESULT_UNSUPPORTED if self.refuse_interval else ok
         if cmd == mavlink.MAV_CMD_REQUEST_MESSAGE:
+            if int(msg.param1) == mavlink.MAVLINK_MSG_ID_HOME_POSITION:
+                if not self.has_home:
+                    return failed
+                self.send_home_position()
+                return ok
             if int(msg.param1) != mavlink.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT:
                 return mavlink.MAV_RESULT_UNSUPPORTED
             # Like ArduCopter: only a GUIDED vehicle with a target can report it.
@@ -409,6 +443,8 @@ class FakeVehicle(threading.Thread):
                     self.statustext("PreArm: Need 3D Fix")
                     return failed
                 self.armed = True
+                self.has_home = True
+                self.send_home_position(self.lat, self.lon, self.home_amsl)
                 return ok
             if self.rel_alt > 0.1 and not forced:
                 return failed
