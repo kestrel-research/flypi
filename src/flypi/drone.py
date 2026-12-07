@@ -49,6 +49,7 @@ DEFAULT_ADDRESS = "udp:127.0.0.1:14550"
 
 _FORCE_MAGIC = 21196  # MAV_CMD_COMPONENT_ARM_DISARM param2 that bypasses checks
 _HEARTBEAT_PERIOD = 1.0
+_SLOW_LISTENER_WARN = 0.05  # warn when a message listener takes longer than 50 ms
 _STATUS_WINDOW = 10.0  # seconds of STATUSTEXT history attached to errors
 _ARMING_WINDOW = 60.0  # how far back to look for PreArm:/Arm: reasons on a refused arm
 _REJECT_GRACE = 0.5  # max seconds to wait for the vehicle to explain a rejection
@@ -181,6 +182,8 @@ class Drone:
 
         self._cond = threading.Condition(threading.RLock())
         self._send_lock = threading.Lock()
+        self._listeners_lock = threading.Lock()
+        self._listeners: dict[str, list[tuple[object, Callable[[Any], Any]]]] = {}
         self._closed = False
 
         self._armed = False
@@ -627,6 +630,71 @@ class Drone:
         """
         return self._wait(lambda: condition(self._snapshot()), timeout, description)
 
+    def on_message(
+        self,
+        msg_type: str,
+        callback: Callable[[Any], Any],
+    ) -> Callable[[], None]:
+        """Register a callback for incoming MAVLink messages of ``msg_type``.
+
+        Useful for messages flypi does not parse into :attr:`telemetry`, such as
+        ``"RANGEFINDER"``, ``"DISTANCE_SENSOR"``, ``"RC_CHANNELS"`` or
+        ``"ESC_TELEMETRY"``. Pass ``"*"`` to receive every message from the
+        vehicle (for logging or debugging).
+
+        Example::
+
+            def on_rangefinder(msg):
+                print(msg.distance)
+
+            remove = drone.on_message("RANGEFINDER", on_rangefinder)
+            ...
+            remove()  # stop listening
+
+        Callbacks run on flypi's link thread, so **keep them short**: a slow
+        callback delays telemetry and heartbeats (callbacks taking longer than
+        50 ms log a warning). Any exception raised by a callback is caught and
+        logged so it cannot stop the link.
+
+        Note:
+            flypi only asks the vehicle to stream the telemetry it uses
+            (``GLOBAL_POSITION_INT``, ``SYS_STATUS``, ``GPS_RAW_INT``,
+            ``ATTITUDE``, ``VFR_HUD``). A listener for a message the vehicle is
+            not configured to send will not fire.
+
+        Args:
+            msg_type: MAVLink message name (case-insensitive, e.g.
+                ``"RANGEFINDER"``) or ``"*"`` for every message from the
+                vehicle.
+            callback: Callable invoked with the raw pymavlink message object.
+
+        Returns:
+            A zero-argument function that unregisters this listener. Calling it
+            more than once is safe.
+
+        Raises:
+            ValueError: if ``msg_type`` is empty.
+        """
+        key = msg_type.strip().upper()
+        if not key:
+            raise ValueError("msg_type must be a MAVLink message name or '*'")
+        token = object()
+        with self._listeners_lock:
+            self._listeners.setdefault(key, []).append((token, callback))
+
+        def remove() -> None:
+            with self._listeners_lock:
+                entries = self._listeners.get(key)
+                if not entries:
+                    return
+                remaining = [entry for entry in entries if entry[0] is not token]
+                if remaining:
+                    self._listeners[key] = remaining
+                else:
+                    self._listeners.pop(key, None)
+
+        return remove
+
     def close(self) -> None:
         """Stop the background thread and close the MAVLink connection."""
         with self._cond:
@@ -685,13 +753,16 @@ class Drone:
                 continue
             if msg is None:
                 continue
+            dispatch = False
             with self._cond:
                 try:
-                    self._handle(msg)
+                    dispatch = self._handle(msg)
                 except Exception:
                     # One malformed message must never stop telemetry or heartbeats.
                     log.warning("ignoring a %s message flypi could not parse", msg, exc_info=True)
                 self._cond.notify_all()
+            if dispatch:
+                self._dispatch_listeners(msg)
 
     def _send(self, fn: Callable[[Any], None]) -> None:
         try:
@@ -1142,10 +1213,37 @@ class Drone:
             gps=GPS(**self._gps),
         )
 
-    def _handle(self, msg: Any) -> None:
+    def _dispatch_listeners(self, msg: Any) -> None:
+        mtype: str = msg.get_type()
+        with self._listeners_lock:
+            exact = self._listeners.get(mtype)
+            wildcard = self._listeners.get("*")
+            if not exact and not wildcard:
+                return
+            callbacks = [
+                *(cb for _, cb in (exact or ())),
+                *(cb for _, cb in (wildcard or ())),
+            ]
+        for callback in callbacks:
+            started = time.monotonic()
+            try:
+                callback(msg)
+            except Exception:
+                log.warning("message listener for %s raised an exception", mtype, exc_info=True)
+            else:
+                elapsed = time.monotonic() - started
+                if elapsed > _SLOW_LISTENER_WARN:
+                    log.warning(
+                        "message listener for %s took %.0f ms; keep callbacks short so "
+                        "telemetry and heartbeats are not delayed",
+                        mtype,
+                        elapsed * 1000.0,
+                    )
+
+    def _handle(self, msg: Any) -> bool:
         mtype = msg.get_type()
         if mtype == "BAD_DATA" or msg.get_srcSystem() != self.target_system:
-            return
+            return False
         if mtype == "HEARTBEAT":
             if msg.get_srcComponent() == self.target_component:
                 self._handle_heartbeat(msg)
@@ -1196,6 +1294,7 @@ class Drone:
             )
         elif mtype == "COMMAND_ACK" and self._ack_is_for_us(msg):
             self._acks[msg.command] = msg
+        return True
 
     def _ack_is_for_us(self, msg: Any) -> bool:
         # Only the autopilot component answers our commands; a gimbal or camera on
