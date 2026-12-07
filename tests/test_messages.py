@@ -194,3 +194,51 @@ def test_on_message_rejects_empty_msg_type(fly):
     drone, _ = fly()
     with pytest.raises(ValueError, match="msg_type"):
         drone.on_message("   ", lambda _: None)
+
+
+def test_calling_commands_or_waits_from_callback_raises_runtime_error_without_deadlock(fly):
+    drone, vehicle = fly()
+    command_errors: list[Exception] = []
+    wait_errors: list[Exception] = []
+    done_cmd = threading.Event()
+    done_wait = threading.Event()
+
+    def on_distance_cmd(msg):
+        try:
+            drone.set_mode("LOITER")
+        except Exception as exc:
+            command_errors.append(exc)
+        finally:
+            done_cmd.set()
+
+    def on_distance_wait(msg):
+        try:
+            drone.wait_until(lambda t: t.mode == "LOITER", timeout=1.0)
+        except Exception as exc:
+            wait_errors.append(exc)
+        finally:
+            done_wait.set()
+
+    remove_cmd = drone.on_message("DISTANCE_SENSOR", on_distance_cmd)
+    remove_wait = drone.on_message("DISTANCE_SENSOR", on_distance_wait)
+    try:
+        vehicle.send_distance_sensor(200)
+        assert done_cmd.wait(timeout=2.0)
+        assert done_wait.wait(timeout=2.0)
+    finally:
+        remove_cmd()
+        remove_wait()
+
+    assert len(command_errors) == 1
+    assert isinstance(command_errors[0], RuntimeError)
+    assert "on_message()" in str(command_errors[0])
+
+    assert len(wait_errors) == 1
+    assert isinstance(wait_errors[0], RuntimeError)
+    assert "on_message()" in str(wait_errors[0])
+
+    # Command was never transmitted to the vehicle and the link stays healthy.
+    assert drone.mode == "STABILIZE"
+    assert drone.is_connected
+    drone.set_mode("LOITER")
+    assert drone.mode == "LOITER"

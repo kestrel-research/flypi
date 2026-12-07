@@ -166,10 +166,14 @@ remove()  # stop listening
 
 Callbacks run on flypi's link thread, so keep them short (a slow callback
 delays telemetry and heartbeats and logs a warning above 50 ms; exceptions are
-caught and logged). Note that flypi only requests its own telemetry streams
-(`GLOBAL_POSITION_INT`, `SYS_STATUS`, `GPS_RAW_INT`, `ATTITUDE`, `VFR_HUD`), so
-a listener for another message will only fire if the vehicle is already
-streaming it.
+caught and logged). Do not call flypi commands or waits (such as `set_mode()`,
+`land()`, or `wait_until()`) from inside a callback — they raise `RuntimeError`
+immediately instead of deadlocking the link; set a flag or push to a queue and
+act on it from your main thread. On ArduPilot, `connect()` requests
+`MAV_DATA_STREAM_ALL` at 4 Hz so messages like `RC_CHANNELS` and `RANGEFINDER`
+usually arrive automatically; on PX4, or for messages outside the standard
+streams, a listener only fires if the vehicle is already streaming that
+message.
 
 ### Going somewhere
 

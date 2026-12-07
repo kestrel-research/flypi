@@ -653,14 +653,21 @@ class Drone:
 
         Callbacks run on flypi's link thread, so **keep them short**: a slow
         callback delays telemetry and heartbeats (callbacks taking longer than
-        50 ms log a warning). Any exception raised by a callback is caught and
-        logged so it cannot stop the link.
+        50 ms log a warning). Do not call flypi commands or waits (such as
+        :meth:`set_mode`, :meth:`land` or :meth:`wait_until`) from a callback:
+        the link thread is the thread that reads replies, so doing so raises
+        :class:`RuntimeError` immediately rather than deadlocking the link. Set
+        a flag or put an item on a queue and act on it from your main thread
+        instead. Any exception raised by a callback is caught and logged so it
+        cannot stop the link.
 
         Note:
-            flypi only asks the vehicle to stream the telemetry it uses
-            (``GLOBAL_POSITION_INT``, ``SYS_STATUS``, ``GPS_RAW_INT``,
-            ``ATTITUDE``, ``VFR_HUD``). A listener for a message the vehicle is
-            not configured to send will not fire.
+            On ArduPilot, :func:`connect` also sends ``REQUEST_DATA_STREAM`` for
+            ``MAV_DATA_STREAM_ALL`` at 4 Hz, so common messages like
+            ``RC_CHANNELS`` and ``RANGEFINDER`` usually arrive automatically.
+            On PX4, or for messages outside the standard streams, a listener
+            will only fire if the vehicle is already configured to stream that
+            message.
 
         Args:
             msg_type: MAVLink message name (case-insensitive, e.g.
@@ -1002,6 +1009,7 @@ class Drone:
     ) -> Any:
         name = _enum_name("MAV_CMD", command)
         with self._cond:
+            self._check_alive()
             lock = self._command_locks.setdefault(command, threading.Lock())
         # Two threads sending the same command would each see the other's ACK.
         with lock:
@@ -1160,6 +1168,11 @@ class Drone:
                 self._cond.wait(min(remaining, 0.2))
 
     def _check_alive(self) -> None:
+        if threading.current_thread() is self._thread:
+            raise RuntimeError(
+                "flypi commands and waits cannot be called from an on_message() callback; "
+                "set a flag or use a queue and act on it from your main thread"
+            )
         if self._closed:
             raise FlypiError("This Drone connection is closed.")
         if self._thread_error is not None:
