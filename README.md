@@ -91,6 +91,7 @@ stations, gimbals and cameras. If nothing is heard within `timeout`, you get a
 | `drone.land()` | Land at the current position, wait for disarm |
 | `drone.return_to_launch()` | Switch to RTL |
 | `drone.wait_until(cond, timeout)` | Wait for any telemetry condition |
+| `drone.on_message(msg_type, cb)` | Listen for any MAVLink message (or `"*"` for all); returns `remove()` |
 | `drone.status_messages` | Recent messages from the autopilot (e.g. `PreArm:` reasons) |
 | `drone.available_modes` | Mode names this vehicle accepts |
 
@@ -146,6 +147,34 @@ if home and drone.telemetry.position.distance_to(home.lat, home.lon) > 50:
 
 To log or send a snapshot, `t.to_dict()` returns a nested dict that `json.dumps` accepts.
 
+### Custom MAVLink messages
+
+To read MAVLink messages that flypi does not parse into `Telemetry` (such as
+`RANGEFINDER`, `DISTANCE_SENSOR`, `RC_CHANNELS`, or `ESC_TELEMETRY`), register
+a listener with `drone.on_message()`. Pass `"*"` to receive every message from
+the vehicle:
+
+```python
+def on_rangefinder(msg):
+    print(f"Range: {msg.distance:.2f} m")
+
+
+remove = drone.on_message("RANGEFINDER", on_rangefinder)
+...
+remove()  # stop listening
+```
+
+Callbacks run on flypi's link thread, so keep them short (a slow callback
+delays telemetry and heartbeats and logs a warning above 50 ms; exceptions are
+caught and logged). Do not call flypi commands or waits (such as `set_mode()`,
+`land()`, or `wait_until()`) from inside a callback — they raise `RuntimeError`
+immediately instead of deadlocking the link; set a flag or push to a queue and
+act on it from your main thread. On ArduPilot, `connect()` requests
+`MAV_DATA_STREAM_ALL` at 4 Hz so messages like `RC_CHANNELS` and `RANGEFINDER`
+usually arrive automatically; on PX4, or for messages outside the standard
+streams, a listener only fires if the vehicle is already streaming that
+message.
+
 ### Going somewhere
 
 ```python
@@ -193,6 +222,7 @@ the most common DroneKit flight scripts:
 | `vehicle.battery`, `vehicle.gps_0` | `drone.telemetry.battery`, `drone.telemetry.gps` |
 | `vehicle.attitude` (radians) | `drone.telemetry.attitude` (**degrees**) |
 | `add_attribute_listener` / polling loops | `drone.wait_until(condition, timeout)` |
+| `@vehicle.on_message("NAME")` | `remove = drone.on_message("NAME", callback)` |
 | `vehicle.close()` | `drone.close()` or `with flypi.connect(...) as drone:` |
 
 Not in flypi yet: velocity control, missions and parameters (see the roadmap).

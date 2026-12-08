@@ -189,6 +189,34 @@ class FakeVehicle(threading.Thread):
     def statustext(self, text: str) -> None:
         self.conn.mav.statustext_send(mavlink.MAV_SEVERITY_CRITICAL, text.encode())
 
+    def send_distance_sensor(self, distance_cm: int = 125) -> None:
+        self.conn.mav.distance_sensor_send(0, 10, 4000, distance_cm, 0, 0, 0, 255)
+
+    def send_rc_channels(self, chan5_raw: int = 1800) -> None:
+        self.conn.mav.rc_channels_send(
+            0,
+            8,
+            1500,
+            1500,
+            1000,
+            1500,
+            chan5_raw,
+            1500,
+            1500,
+            1500,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            255,
+        )
+
     def send_home_position(
         self,
         lat: float | None = None,
