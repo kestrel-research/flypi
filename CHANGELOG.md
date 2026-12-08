@@ -7,6 +7,10 @@ All notable changes to flypi are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `Drone.on_message(msg_type, callback)`: registers a thread-safe listener for any MAVLink
+  message from the vehicle (or `"*"` for all messages) and returns an idempotent `remove()`
+  callable. Callback exceptions are caught and logged without stopping the link thread, and
+  callbacks taking longer than 50 ms log a warning.
 - `Drone.home` and `HomePosition`: exposes the vehicle's home (launch) position (`lat`, `lon`,
   `alt_msl`), requested via `MAV_CMD_REQUEST_MESSAGE` (`HOME_POSITION`) during `wait_ready()`
   and updated whenever a new `HOME_POSITION` message arrives.
