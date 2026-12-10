@@ -137,6 +137,8 @@ Values the vehicle has not reported yet are `None`.
 
 To log or send a snapshot, `t.to_dict()` returns a nested dict that `json.dumps` accepts.
 
+To keep a copy of a flight for later, `examples/log_telemetry.py` connects (it never arms the vehicle) and writes one CSV row per interval to `flight.csv` until Ctrl+C.
+
 ### Going somewhere
 
 ```python
