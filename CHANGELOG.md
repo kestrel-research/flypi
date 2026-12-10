@@ -12,6 +12,8 @@ All notable changes to flypi are documented here. The format follows
 - `Position.distance_to(lat, lon)`: horizontal distance in metres from a position to a point,
   or `None` if the position has no `lat`/`lon` yet. The haversine helper now lives in
   `flypi._geo` and is shared with `Drone.goto()`.
+- `examples/log_telemetry.py`: logs telemetry to a CSV file (one row per interval,
+  `--out`/`--rate` options) until Ctrl+C.
 
 ## [0.2.0] - 2026-11-28
 
