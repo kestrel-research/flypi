@@ -8,10 +8,12 @@ connecting, telemetry, mode changes, arming, takeoff, landing and goto.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import socket
 import threading
 import time
+from typing import Any
 
 from pymavlink import mavutil
 
@@ -39,6 +41,39 @@ def px4_custom_mode(main: int, sub: int = 0) -> int:
     return (main << 16) | (sub << 24)
 
 
+class _UdpLink:
+    """Fake vehicle's UDP link, on its own source port.
+
+    Windows udpout binds to the destination port, so flypi and the fake vehicle would share it.
+    """
+
+    def __init__(self, port: int) -> None:
+        self.port = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.port.bind(("127.0.0.1", 0))
+        self.port.connect(("127.0.0.1", port))
+        self.port.setblocking(False)
+        self.mav = mavlink.MAVLink(self, srcSystem=1, srcComponent=1)
+
+    def write(self, buf: bytes) -> None:
+        with contextlib.suppress(OSError):
+            self.port.send(buf)
+
+    def recv_match(
+        self, blocking: bool = False, type: str | None = None, timeout: float | None = None
+    ) -> Any:
+        while True:
+            try:
+                data = self.port.recv(65535)
+            except (BlockingIOError, ConnectionResetError, ConnectionRefusedError):
+                return None
+            for msg in self.mav.parse_buffer(data) or []:
+                if type is None or msg.get_type() == type:
+                    return msg
+
+    def close(self) -> None:
+        self.port.close()
+
+
 class FakeVehicle(threading.Thread):
     def __init__(
         self,
@@ -64,6 +99,7 @@ class FakeVehicle(threading.Thread):
         ignore_position_targets: bool = False,
         echo_frame: int = mavlink.MAV_FRAME_GLOBAL,
         drop_position_targets: int = 0,
+        has_home: bool = True,
     ) -> None:
         super().__init__(daemon=True)
         self.port = port
@@ -95,6 +131,9 @@ class FakeVehicle(threading.Thread):
 
         self.armed = False
         self.custom_mode = px4_custom_mode(PX4_POSCTL) if self.px4 else APM_MODES["STABILIZE"]
+        self.has_home = has_home
+        self.home_lat = HOME_LAT
+        self.home_lon = HOME_LON
         self.home_amsl = 100.0
         self.rel_alt = 0.0
         self.target_alt: float | None = None
@@ -110,9 +149,7 @@ class FakeVehicle(threading.Thread):
         self.commands_received: list[int] = []
 
         self._halt = threading.Event()
-        self.conn = mavutil.mavlink_connection(
-            f"udpout:127.0.0.1:{port}", source_system=1, source_component=1
-        )
+        self.conn = _UdpLink(port)
         self._gcs = mavlink.MAVLink(self.conn, srcSystem=255, srcComponent=190)
         self._gimbal = mavlink.MAVLink(self.conn, srcSystem=1, srcComponent=154)
 
@@ -151,6 +188,59 @@ class FakeVehicle(threading.Thread):
 
     def statustext(self, text: str) -> None:
         self.conn.mav.statustext_send(mavlink.MAV_SEVERITY_CRITICAL, text.encode())
+
+    def send_distance_sensor(self, distance_cm: int = 125) -> None:
+        self.conn.mav.distance_sensor_send(0, 10, 4000, distance_cm, 0, 0, 0, 255)
+
+    def send_rc_channels(self, chan5_raw: int = 1800) -> None:
+        self.conn.mav.rc_channels_send(
+            0,
+            8,
+            1500,
+            1500,
+            1000,
+            1500,
+            chan5_raw,
+            1500,
+            1500,
+            1500,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            255,
+        )
+
+    def send_home_position(
+        self,
+        lat: float | None = None,
+        lon: float | None = None,
+        alt_msl: float | None = None,
+    ) -> None:
+        if lat is not None:
+            self.home_lat = lat
+        if lon is not None:
+            self.home_lon = lon
+        if alt_msl is not None:
+            self.home_amsl = alt_msl
+        self.conn.mav.home_position_send(
+            round(self.home_lat * 1e7),
+            round(self.home_lon * 1e7),
+            int(self.home_amsl * 1000),
+            0.0,
+            0.0,
+            0.0,
+            [1.0, 0.0, 0.0, 0.0],
+            0.0,
+            0.0,
+            0.0,
+        )
 
     def _ack(self, command: int, result: int) -> None:
         if self.ack_delay:
@@ -331,6 +421,11 @@ class FakeVehicle(threading.Thread):
         if cmd == mavlink.MAV_CMD_SET_MESSAGE_INTERVAL:
             return mavlink.MAV_RESULT_UNSUPPORTED if self.refuse_interval else ok
         if cmd == mavlink.MAV_CMD_REQUEST_MESSAGE:
+            if int(msg.param1) == mavlink.MAVLINK_MSG_ID_HOME_POSITION:
+                if not self.has_home:
+                    return failed
+                self.send_home_position()
+                return ok
             if int(msg.param1) != mavlink.MAVLINK_MSG_ID_POSITION_TARGET_GLOBAL_INT:
                 return mavlink.MAV_RESULT_UNSUPPORTED
             # Like ArduCopter: only a GUIDED vehicle with a target can report it.
@@ -376,6 +471,8 @@ class FakeVehicle(threading.Thread):
                     self.statustext("PreArm: Need 3D Fix")
                     return failed
                 self.armed = True
+                self.has_home = True
+                self.send_home_position(self.lat, self.lon, self.home_amsl)
                 return ok
             if self.rel_alt > 0.1 and not forced:
                 return failed

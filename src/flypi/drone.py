@@ -39,7 +39,7 @@ from .errors import (
     NotArmedError,
     WaitTimeout,
 )
-from .telemetry import GPS, Attitude, Battery, Position, Telemetry, Velocity
+from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry, Velocity
 
 mavlink = mavutil.mavlink
 log = logging.getLogger("flypi")
@@ -49,6 +49,7 @@ DEFAULT_ADDRESS = "udp:127.0.0.1:14550"
 
 _FORCE_MAGIC = 21196  # MAV_CMD_COMPONENT_ARM_DISARM param2 that bypasses checks
 _HEARTBEAT_PERIOD = 1.0
+_SLOW_LISTENER_WARN = 0.05  # warn when a message listener takes longer than 50 ms
 _STATUS_WINDOW = 10.0  # seconds of STATUSTEXT history attached to errors
 _ARMING_WINDOW = 60.0  # how far back to look for PreArm:/Arm: reasons on a refused arm
 _REJECT_GRACE = 0.5  # max seconds to wait for the vehicle to explain a rejection
@@ -181,6 +182,8 @@ class Drone:
 
         self._cond = threading.Condition(threading.RLock())
         self._send_lock = threading.Lock()
+        self._listeners_lock = threading.Lock()
+        self._listeners: dict[str, list[tuple[object, Callable[[Any], Any]]]] = {}
         self._closed = False
 
         self._armed = False
@@ -188,6 +191,7 @@ class Drone:
         self._system_status: str | None = None
         self._last_heartbeat = time.monotonic()
         self._position: dict[str, float | None] = {}
+        self._home: HomePosition | None = None
         self._velocity: dict[str, float | None] = {}
         self._attitude: dict[str, float | None] = {}
         self._battery: dict[str, Any] = {}
@@ -233,6 +237,18 @@ class Drone:
         """An immutable snapshot of the latest telemetry."""
         with self._cond:
             return self._snapshot()
+
+    @property
+    def home(self) -> HomePosition | None:
+        """The vehicle's home (launch) position, or ``None`` until reported.
+
+        Contains ``lat``, ``lon`` (degrees) and ``alt_msl`` (metres above mean
+        sea level). Requested automatically during :meth:`wait_ready` and
+        updated whenever the autopilot sends a new ``HOME_POSITION`` message
+        (for example when arming).
+        """
+        with self._cond:
+            return self._home
 
     @property
     def armed(self) -> bool:
@@ -290,7 +306,18 @@ class Drone:
         what = "the vehicle to be ready to arm"
         if require_gps:
             what += " (pre-arm checks + 3D GPS fix)"
-        return self._wait(lambda: self._is_armable(require_gps), timeout, what)
+        snapshot = self._wait(lambda: self._is_armable(require_gps), timeout, what)
+        with self._cond:
+            needs_home = self._home is None
+        if needs_home and self._request_home():
+            deadline = time.monotonic() + 0.5
+            with self._cond:
+                while self._home is None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or self._closed:
+                        break
+                    self._cond.wait(min(remaining, 0.05))
+        return snapshot
 
     def set_mode(self, mode: str, *, timeout: float = 5.0) -> None:
         """Change flight mode and wait until the vehicle reports it.
@@ -603,6 +630,78 @@ class Drone:
         """
         return self._wait(lambda: condition(self._snapshot()), timeout, description)
 
+    def on_message(
+        self,
+        msg_type: str,
+        callback: Callable[[Any], Any],
+    ) -> Callable[[], None]:
+        """Register a callback for incoming MAVLink messages of ``msg_type``.
+
+        Useful for messages flypi does not parse into :attr:`telemetry`, such as
+        ``"RANGEFINDER"``, ``"DISTANCE_SENSOR"``, ``"RC_CHANNELS"`` or
+        ``"ESC_TELEMETRY"``. Pass ``"*"`` to receive every message from the
+        vehicle (for logging or debugging).
+
+        Example::
+
+            def on_rangefinder(msg):
+                print(msg.distance)
+
+            remove = drone.on_message("RANGEFINDER", on_rangefinder)
+            ...
+            remove()  # stop listening
+
+        Callbacks run on flypi's link thread, so **keep them short**: a slow
+        callback delays telemetry and heartbeats (callbacks taking longer than
+        50 ms log a warning). Do not call flypi commands or waits (such as
+        :meth:`set_mode`, :meth:`land` or :meth:`wait_until`) from a callback:
+        the link thread is the thread that reads replies, so doing so raises
+        :class:`RuntimeError` immediately rather than deadlocking the link. Set
+        a flag or put an item on a queue and act on it from your main thread
+        instead. Any exception raised by a callback is caught and logged so it
+        cannot stop the link.
+
+        Note:
+            On ArduPilot, :func:`connect` also sends ``REQUEST_DATA_STREAM`` for
+            ``MAV_DATA_STREAM_ALL`` at 4 Hz, so common messages like
+            ``RC_CHANNELS`` and ``RANGEFINDER`` usually arrive automatically.
+            On PX4, or for messages outside the standard streams, a listener
+            will only fire if the vehicle is already configured to stream that
+            message.
+
+        Args:
+            msg_type: MAVLink message name (case-insensitive, e.g.
+                ``"RANGEFINDER"``) or ``"*"`` for every message from the
+                vehicle.
+            callback: Callable invoked with the raw pymavlink message object.
+
+        Returns:
+            A zero-argument function that unregisters this listener. Calling it
+            more than once is safe.
+
+        Raises:
+            ValueError: if ``msg_type`` is empty.
+        """
+        key = msg_type.strip().upper()
+        if not key:
+            raise ValueError("msg_type must be a MAVLink message name or '*'")
+        token = object()
+        with self._listeners_lock:
+            self._listeners.setdefault(key, []).append((token, callback))
+
+        def remove() -> None:
+            with self._listeners_lock:
+                entries = self._listeners.get(key)
+                if not entries:
+                    return
+                remaining = [entry for entry in entries if entry[0] is not token]
+                if remaining:
+                    self._listeners[key] = remaining
+                else:
+                    self._listeners.pop(key, None)
+
+        return remove
+
     def close(self) -> None:
         """Stop the background thread and close the MAVLink connection."""
         with self._cond:
@@ -649,21 +748,28 @@ class Drone:
                     self._send(_send_gcs_heartbeat)
                     next_heartbeat = now + _HEARTBEAT_PERIOD
                 msg = self._link.recv_match(blocking=True, timeout=0.1)
-            except Exception:
+            except Exception as exc:
                 if self._closed:  # close() ran on another thread mid-read
                     break  # type: ignore[unreachable]
+                if isinstance(exc, ConnectionResetError) and isinstance(self._link, mavutil.mavudp):
+                    # Windows reports a UDP send to a closed port as a reset on the next recv.
+                    # That is not a real link failure, so retry at once instead of sleeping.
+                    continue
                 log.warning("MAVLink link error; retrying", exc_info=True)
                 time.sleep(0.2)
                 continue
             if msg is None:
                 continue
+            dispatch = False
             with self._cond:
                 try:
-                    self._handle(msg)
+                    dispatch = self._handle(msg)
                 except Exception:
                     # One malformed message must never stop telemetry or heartbeats.
                     log.warning("ignoring a %s message flypi could not parse", msg, exc_info=True)
                 self._cond.notify_all()
+            if dispatch:
+                self._dispatch_listeners(msg)
 
     def _send(self, fn: Callable[[Any], None]) -> None:
         try:
@@ -709,6 +815,20 @@ class Drone:
             self._send(
                 lambda mav: mav.request_data_stream_send(ts, tc, mavlink.MAV_DATA_STREAM_ALL, 4, 1)
             )
+
+    def _request_home(self) -> bool:
+        """Ask the vehicle for HOME_POSITION; return True if acknowledged."""
+        try:
+            self._command_long(
+                mavlink.MAV_CMD_REQUEST_MESSAGE,
+                (mavlink.MAVLINK_MSG_ID_HOME_POSITION,),
+                timeout=1.0,
+                retries=0,
+                explain=False,
+            )
+        except (CommandRejected, CommandTimeout):
+            return False
+        return True
 
     def _goto_ardupilot(self, lat: float, lon: float, alt_rel: float) -> None:
         """Send a GUIDED position target and confirm it by reading it back."""
@@ -889,6 +1009,7 @@ class Drone:
     ) -> Any:
         name = _enum_name("MAV_CMD", command)
         with self._cond:
+            self._check_alive()
             lock = self._command_locks.setdefault(command, threading.Lock())
         # Two threads sending the same command would each see the other's ACK.
         with lock:
@@ -1047,6 +1168,11 @@ class Drone:
                 self._cond.wait(min(remaining, 0.2))
 
     def _check_alive(self) -> None:
+        if threading.current_thread() is self._thread:
+            raise RuntimeError(
+                "flypi commands and waits cannot be called from an on_message() callback; "
+                "set a flag or use a queue and act on it from your main thread"
+            )
         if self._closed:
             raise FlypiError("This Drone connection is closed.")
         if self._thread_error is not None:
@@ -1100,10 +1226,37 @@ class Drone:
             gps=GPS(**self._gps),
         )
 
-    def _handle(self, msg: Any) -> None:
+    def _dispatch_listeners(self, msg: Any) -> None:
+        mtype: str = msg.get_type()
+        with self._listeners_lock:
+            exact = self._listeners.get(mtype)
+            wildcard = self._listeners.get("*")
+            if not exact and not wildcard:
+                return
+            callbacks = [
+                *(cb for _, cb in (exact or ())),
+                *(cb for _, cb in (wildcard or ())),
+            ]
+        for callback in callbacks:
+            started = time.monotonic()
+            try:
+                callback(msg)
+            except Exception:
+                log.warning("message listener for %s raised an exception", mtype, exc_info=True)
+            else:
+                elapsed = time.monotonic() - started
+                if elapsed > _SLOW_LISTENER_WARN:
+                    log.warning(
+                        "message listener for %s took %.0f ms; keep callbacks short so "
+                        "telemetry and heartbeats are not delayed",
+                        mtype,
+                        elapsed * 1000.0,
+                    )
+
+    def _handle(self, msg: Any) -> bool:
         mtype = msg.get_type()
         if mtype == "BAD_DATA" or msg.get_srcSystem() != self.target_system:
-            return
+            return False
         if mtype == "HEARTBEAT":
             if msg.get_srcComponent() == self.target_component:
                 self._handle_heartbeat(msg)
@@ -1146,8 +1299,15 @@ class Drone:
             self._handle_statustext(msg)
         elif mtype == "POSITION_TARGET_GLOBAL_INT":
             self._position_target = (time.monotonic(), msg)
+        elif mtype == "HOME_POSITION":
+            self._home = HomePosition(
+                lat=msg.latitude / 1e7,
+                lon=msg.longitude / 1e7,
+                alt_msl=msg.altitude / 1000.0,
+            )
         elif mtype == "COMMAND_ACK" and self._ack_is_for_us(msg):
             self._acks[msg.command] = msg
+        return True
 
     def _ack_is_for_us(self, msg: Any) -> bool:
         # Only the autopilot component answers our commands; a gimbal or camera on
@@ -1219,7 +1379,13 @@ def _wait_for_vehicle(
             with contextlib.suppress(OSError):
                 _send_gcs_heartbeat(link.mav)
             next_heartbeat = now + _HEARTBEAT_PERIOD
-        msg = link.recv_match(type="HEARTBEAT", blocking=True, timeout=min(0.5, deadline - now))
+        try:
+            msg = link.recv_match(type="HEARTBEAT", blocking=True, timeout=min(0.5, deadline - now))
+        except ConnectionResetError:
+            # Windows raises this on UDP after a send to a closed port. It is not a real
+            # link failure here, so keep waiting until the deadline.
+            time.sleep(0.05)
+            continue
         if msg is None or not _is_vehicle_heartbeat(msg):
             continue
         if target_system is None or msg.get_srcSystem() == target_system:
