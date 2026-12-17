@@ -57,6 +57,7 @@ _REJECT_QUIET = 0.15  # ...but stop once its messages have been quiet this long
 _TEMP_REJECT_BACKOFF = 0.5  # seconds between retries of a TEMPORARILY_REJECTED command
 _PROGRESS_TIMEOUT = 60.0  # hard cap on a command that keeps answering IN_PROGRESS
 _STATUSTEXT_LEN = 50  # MAVLink STATUSTEXT chunk size
+_STATUSTEXT_QUIET = 1.0  # seconds of quiet that end a split status text
 _UINT16_MAX = 65535
 _ARMING_PREFIXES = ("PreArm:", "Arm:")
 # Modes a vehicle may legitimately pass through while landing / returning home.
@@ -201,7 +202,8 @@ class Drone:
         self._acks: dict[int, Any] = {}
         self._command_locks: dict[int, threading.Lock] = {}
         self._status_messages: deque[tuple[float, str]] = deque(maxlen=100)
-        self._statustext_chunks: dict[int, list[str]] = {}
+        # (component, id) -> (time the last chunk arrived, chunks so far)
+        self._statustext_chunks: dict[tuple[int, int], tuple[float, list[str]]] = {}
         self._position_target: tuple[float, Any] | None = None  # (received_at, message)
         self._thread_error: BaseException | None = None
         self._source_system: int = getattr(link, "source_system", 0) or 0
@@ -287,6 +289,7 @@ class Drone:
     def status_messages(self) -> list[str]:
         """Recent STATUSTEXT messages from the vehicle, oldest first."""
         with self._cond:
+            self._flush_statustext()
             return [text for _, text in self._status_messages]
 
     # ------------------------------------------------------------- commands
@@ -878,6 +881,7 @@ class Drone:
             log.debug("position target not confirmed (attempt %d); resending", attempt + 1)
 
         with self._cond:
+            self._flush_statustext(all_pending=True)
             messages = [text for t, text in self._status_messages if t >= sent_at]
         if echo is None:
             detail = (
@@ -1103,6 +1107,7 @@ class Drone:
                 break
             self._cond.wait(min(deadline - now, 0.05))
 
+        self._flush_statustext(all_pending=True)
         messages = [text for t, text in self._status_messages if t >= sent_at]
         if not messages:
             messages = self._recent_status()
@@ -1208,6 +1213,7 @@ class Drone:
         return prearm_ok and has_fix and self._position.get("lat") is not None
 
     def _recent_status(self) -> list[str]:
+        self._flush_statustext(all_pending=True)
         cutoff = time.monotonic() - _STATUS_WINDOW
         return [text for t, text in self._status_messages if t >= cutoff]
 
@@ -1254,6 +1260,7 @@ class Drone:
                     )
 
     def _handle(self, msg: Any) -> bool:
+        self._flush_statustext()
         mtype = msg.get_type()
         if mtype == "BAD_DATA" or msg.get_srcSystem() != self.target_system:
             return False
@@ -1325,27 +1332,67 @@ class Drone:
         raw = msg.text if isinstance(msg.text, str) else str(msg.text)
         raw = raw.rstrip("\x00")
         text_id = getattr(msg, "id", 0) or 0
-        if text_id:
-            # MAVLink 2 splits long texts into 50-char chunks sharing one id.
-            chunks = self._statustext_chunks.setdefault(text_id, [])
-            seq = getattr(msg, "chunk_seq", len(chunks))
-            if 0 <= seq < len(chunks) and chunks[seq] == raw:
-                return
-            if seq == 0:
-                chunks.clear()
-            if seq != len(chunks):
-                del self._statustext_chunks[text_id]
-                return
-            chunks.append(raw)
-            if len(raw) >= _STATUSTEXT_LEN and len(chunks) < 8:
-                if len(self._statustext_chunks) > 16:  # drop abandoned partial texts
-                    self._statustext_chunks.pop(next(iter(self._statustext_chunks)))
-                return
-            raw = "".join(self._statustext_chunks.pop(text_id))
+        now = time.monotonic()
+        if not text_id:
+            self._publish_statustext(raw, now)
+            return
+        # MAVLink 2 splits long texts into 50-char chunks sharing one id, and the
+        # chunks of one text arrive back to back from one component. A different
+        # id from the same component therefore ends a pending text, while a chunk
+        # from another component (a gimbal, a companion computer) says nothing
+        # about it. A text whose length is an exact multiple of 50 ends on a full
+        # chunk, so only the quiet period can see that it is over.
+        component = getattr(msg, "get_srcComponent", lambda: 0)()
+        key = (component, text_id)
+        self._flush_statustext(component=component, keep=text_id)
+        chunks = self._statustext_chunks.get(key, (now, []))[1]
+        seq = getattr(msg, "chunk_seq", len(chunks))
+        if 0 <= seq < len(chunks) and chunks[seq] == raw:
+            return  # the same chunk twice, e.g. the text arriving over two links
+        if seq == 0:
+            chunks.clear()
+        if seq != len(chunks):
+            del self._statustext_chunks[key]
+            return
+        chunks.append(raw)
+        self._statustext_chunks[key] = (now, chunks)
+        if len(raw) >= _STATUSTEXT_LEN and len(chunks) < 8:
+            if len(self._statustext_chunks) > 16:  # drop abandoned partial texts
+                oldest = min(self._statustext_chunks, key=lambda k: self._statustext_chunks[k][0])
+                del self._statustext_chunks[oldest]
+            return
+        self._publish_statustext("".join(self._statustext_chunks.pop(key)[1]), now)
+
+    def _flush_statustext(
+        self,
+        *,
+        component: int | None = None,
+        keep: int | None = None,
+        all_pending: bool = False,
+        now: float | None = None,
+    ) -> None:
+        """Publish pending status text that can no longer grow.
+
+        ``component`` and ``keep`` end the pending texts of one component except
+        the one still being assembled, ``all_pending`` ends every one of them, as
+        an error message needs the explanation that is still arriving, and
+        without either every text quiet for :data:`_STATUSTEXT_QUIET` seconds is
+        published.
+        """
+        with self._cond:
+            now = time.monotonic() if now is None else now
+            for key in list(self._statustext_chunks):
+                arrived_at, chunks = self._statustext_chunks[key]
+                superseded = component is not None and key[0] == component and key[1] != keep
+                if all_pending or superseded or now - arrived_at >= _STATUSTEXT_QUIET:
+                    del self._statustext_chunks[key]
+                    self._publish_statustext("".join(chunks), arrived_at)
+
+    def _publish_statustext(self, raw: str, arrived_at: float) -> None:
         text = raw.strip()
         if not text:
             return
-        self._status_messages.append((time.monotonic(), text))
+        self._status_messages.append((arrived_at, text))
         log.info("vehicle: %s", text)
 
     def _handle_heartbeat(self, msg: Any) -> None:

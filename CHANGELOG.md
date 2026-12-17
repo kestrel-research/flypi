@@ -23,6 +23,11 @@ All notable changes to flypi are documented here. The format follows
   `--out`/`--rate` options) until Ctrl+C.
 
 ### Fixed
+- Status text whose length is an exact multiple of 50 characters is now published: its last
+  chunk is a full chunk, so nothing marked the end and the text stayed buffered until its id
+  was reused. Pending text is keyed per component, so a gimbal or companion computer message
+  cannot end the autopilot's text, anything quiet for a second is published, and a rejected
+  command publishes what is still arriving so the reason reaches the error message.
 - Discard incomplete status text when a chunk is missing or a new message reuses its ID.
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
