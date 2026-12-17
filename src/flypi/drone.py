@@ -1328,6 +1328,14 @@ class Drone:
         if text_id:
             # MAVLink 2 splits long texts into 50-char chunks sharing one id.
             chunks = self._statustext_chunks.setdefault(text_id, [])
+            seq = getattr(msg, "chunk_seq", len(chunks))
+            if 0 <= seq < len(chunks) and chunks[seq] == raw:
+                return
+            if seq == 0:
+                chunks.clear()
+            if seq != len(chunks):
+                del self._statustext_chunks[text_id]
+                return
             chunks.append(raw)
             if len(raw) >= _STATUSTEXT_LEN and len(chunks) < 8:
                 if len(self._statustext_chunks) > 16:  # drop abandoned partial texts
