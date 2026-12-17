@@ -24,6 +24,7 @@ All notable changes to flypi are documented here. The format follows
 
 ### Fixed
 - Discard incomplete status text when a chunk is missing or a new message reuses its ID.
+- Take the attitude from the autopilot only: a gimbal or camera sending its own `ATTITUDE` on the same system no longer replaces the vehicle's roll, pitch and yaw in `telemetry.attitude`.
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
 ## [0.2.0] - 2026-11-28

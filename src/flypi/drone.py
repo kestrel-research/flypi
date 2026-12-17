@@ -1274,11 +1274,15 @@ class Drone:
                 groundspeed=msg.groundspeed, airspeed=msg.airspeed, climb_rate=msg.climb
             )
         elif mtype == "ATTITUDE":
-            self._attitude.update(
-                roll=math.degrees(msg.roll),
-                pitch=math.degrees(msg.pitch),
-                yaw=math.degrees(msg.yaw) % 360.0,
-            )
+            # A gimbal or camera sends its own ATTITUDE from the same system, and
+            # that is the gimbal's attitude, not the vehicle's. Listeners still see
+            # the message; only the autopilot's own values go into telemetry.
+            if msg.get_srcComponent() == self.target_component:
+                self._attitude.update(
+                    roll=math.degrees(msg.roll),
+                    pitch=math.degrees(msg.pitch),
+                    yaw=math.degrees(msg.yaw) % 360.0,
+                )
         elif mtype == "SYS_STATUS":
             self._sensors_present = msg.onboard_control_sensors_present
             self._sensors_health = msg.onboard_control_sensors_health
