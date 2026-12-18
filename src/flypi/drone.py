@@ -1341,7 +1341,9 @@ class Drone:
         # id from the same component therefore ends a pending text, while a chunk
         # from another component (a gimbal, a companion computer) says nothing
         # about it. A text whose length is an exact multiple of 50 ends on a full
-        # chunk, so only the quiet period can see that it is over.
+        # chunk, so only the quiet period can see that it is over. A last chunk
+        # lost in flight is published by that same quiet period, cut short, since
+        # nothing tells it apart from a text that ended on a full chunk.
         component = getattr(msg, "get_srcComponent", lambda: 0)()
         key = (component, text_id)
         self._flush_statustext(component=component, keep=text_id)
@@ -1352,7 +1354,9 @@ class Drone:
         if seq == 0:
             chunks.clear()
         if seq != len(chunks):
-            del self._statustext_chunks[key]
+            # A chunk out of order, or the first one lost: drop what was pending
+            # for this text. pop() because nothing pending means no key at all.
+            self._statustext_chunks.pop(key, None)
             return
         chunks.append(raw)
         self._statustext_chunks[key] = (now, chunks)

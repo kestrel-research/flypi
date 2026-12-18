@@ -267,6 +267,17 @@ def test_statustext_ignores_a_duplicate_chunk(fly):
     assert drone.status_messages == ["".join(parts)]
 
 
+def test_statustext_whose_first_chunk_was_lost_is_dropped(fly):
+    drone, _ = fly()
+    with drone._cond:
+        # The first chunk never arrived, over a lossy link or because the
+        # connection was made mid-text: a chunk_seq=1 with nothing pending is
+        # not the start of a text, and must not raise on the way out.
+        drone._handle_statustext(SimpleNamespace(text="b" * 50, id=7, chunk_seq=1))
+        drone._handle_statustext(SimpleNamespace(text="end", id=7, chunk_seq=2))
+    assert drone.status_messages == []
+
+
 def test_statustext_does_not_log_a_message_with_a_missing_chunk(fly):
     drone, _ = fly()
     with drone._cond:
