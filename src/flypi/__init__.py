@@ -22,6 +22,7 @@ from .errors import (
     FlypiError,
     ModeError,
     NotArmedError,
+    ParamError,
     WaitTimeout,
 )
 from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry, Velocity
@@ -41,6 +42,7 @@ __all__ = [
     "HomePosition",
     "ModeError",
     "NotArmedError",
+    "ParamError",
     "Position",
     "Telemetry",
     "Velocity",

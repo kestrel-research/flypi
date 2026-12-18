@@ -202,6 +202,26 @@ send one and hope. flypi confirms it:
 If a failsafe, the RC pilot or another ground station changes mode on the way,
 `goto()` raises `FlightInterrupted`.
 
+### Parameters
+
+```python
+if drone.get_param("FS_GCS_ENABLE") == 0:
+    print("The GCS failsafe is off")
+drone.set_param("RTL_ALT", 2000)  # cm on ArduCopter; waits for the vehicle to confirm
+```
+
+`get_param()` returns the value as a float. `set_param()` is confirmed like the
+other commands: the vehicle answers a write with the value it stored, flypi
+compares it with what you sent, and sends again if the answer was lost. If the
+vehicle clamped or rejected the value, or never answered, both raise
+`ParamError` (its `actual` attribute holds the value the vehicle reported).
+ArduPilot stays silent about names it does not have, so a typo also ends in
+`ParamError` after about three seconds.
+
+MAVLink carries every parameter as a float. ArduPilot casts integer parameters,
+so reading and writing them works. PX4 stores integer parameters byte-wise, so
+only its float parameters work for now.
+
 ## Coming from DroneKit
 
 DroneKit-Python fails to import on Python 3.10 and newer (it uses
@@ -225,9 +245,11 @@ the most common DroneKit flight scripts:
 | `vehicle.attitude` (radians) | `drone.telemetry.attitude` (**degrees**) |
 | `add_attribute_listener` / polling loops | `drone.wait_until(condition, timeout)` |
 | `@vehicle.on_message("NAME")` | `remove = drone.on_message("NAME", callback)` |
+| `vehicle.parameters["NAME"]` | `drone.get_param("NAME")` |
+| `vehicle.parameters["NAME"] = value` | `drone.set_param("NAME", value)` (confirmed) |
 | `vehicle.close()` | `drone.close()` or `with flypi.connect(...) as drone:` |
 
-Not in flypi yet: velocity control, missions and parameters (see the roadmap).
+Not in flypi yet: velocity control and missions (see the roadmap).
 
 ## Try it in simulation first
 
@@ -290,7 +312,6 @@ MAVLink vehicle emulator (`tests/fake_vehicle.py`), so it needs no simulator.
 
 - Velocity control in GUIDED/OFFBOARD
 - Missions: upload, start, monitor
-- Parameters: read and write
 - Camera capture helpers for the Raspberry Pi camera
 - A companion research library (simulation, RL and navigation) built on flypi
 

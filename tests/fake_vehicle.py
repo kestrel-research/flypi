@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import math
 import socket
+import struct
 import threading
 import time
 from typing import Any
@@ -100,6 +101,9 @@ class FakeVehicle(threading.Thread):
         echo_frame: int = mavlink.MAV_FRAME_GLOBAL,
         drop_position_targets: int = 0,
         has_home: bool = True,
+        params: dict[str, float] | None = None,
+        drop_param_echoes: int = 0,
+        param_limits: dict[str, tuple[float, float]] | None = None,
     ) -> None:
         super().__init__(daemon=True)
         self.port = port
@@ -144,6 +148,11 @@ class FakeVehicle(threading.Thread):
         self.vel_north = 0.0
         self.vel_east = 0.0
         self.position_targets_received = 0
+        self.params = dict(params or {})  # parameter table; unknown names get no answer
+        self.drop_param_echoes = drop_param_echoes  # swallow the first N PARAM_VALUE answers
+        self.param_limits = dict(param_limits or {})  # name -> (min, max): stored value is clamped
+        self.param_sets_received = 0
+        self.param_reads_received = 0
         self.heartbeats_enabled = True
         self.gcs_heartbeats_received = 0
         self.commands_received: list[int] = []
@@ -352,6 +361,51 @@ class FakeVehicle(threading.Thread):
                 self._on_command(msg)
             elif mtype == "SET_POSITION_TARGET_GLOBAL_INT" and msg.target_system == 1:
                 self._on_position_target(msg)
+            elif mtype == "PARAM_REQUEST_READ" and msg.target_system == 1:
+                self._on_param_read(msg)
+            elif mtype == "PARAM_SET" and msg.target_system == 1:
+                self._on_param_set(msg)
+
+    @staticmethod
+    def _param_name(raw: Any) -> str:
+        if isinstance(raw, bytes):
+            raw = raw.split(b"\0")[0].decode("ascii")
+        return str(raw).split("\0")[0]
+
+    def _send_param_value(self, name: str) -> None:
+        if self.drop_param_echoes > 0:
+            self.drop_param_echoes -= 1
+            return
+        self.conn.mav.param_value_send(
+            name.encode("ascii"),
+            self.params[name],
+            mavlink.MAV_PARAM_TYPE_REAL32,
+            len(self.params),
+            list(self.params).index(name),
+        )
+
+    def _on_param_read(self, msg) -> None:
+        self.param_reads_received += 1
+        name = self._param_name(msg.param_id)
+        if msg.param_index != -1:
+            names = list(self.params)
+            if not 0 <= msg.param_index < len(names):
+                return
+            name = names[msg.param_index]
+        if name in self.params:  # ArduPilot stays silent about unknown names
+            self._send_param_value(name)
+
+    def _on_param_set(self, msg) -> None:
+        self.param_sets_received += 1
+        name = self._param_name(msg.param_id)
+        if name not in self.params:
+            return
+        value = float(msg.param_value)
+        if name in self.param_limits:
+            low, high = self.param_limits[name]
+            value = min(max(value, low), high)
+        self.params[name] = struct.unpack("<f", struct.pack("<f", value))[0]
+        self._send_param_value(name)
 
     def _on_position_target(self, msg) -> None:
         self.position_targets_received += 1

@@ -77,5 +77,32 @@ class FlightInterrupted(FlypiError):
         super().__init__(message)
 
 
+class ParamError(FlypiError):
+    """A parameter could not be read or written.
+
+    Raised when the vehicle does not answer (ArduPilot stays silent about
+    unknown parameter names), or when it stored a different value than the one
+    sent (it clamped or rejected it).
+
+    Attributes:
+        name: The parameter name.
+        requested: The value that was being written, or None for a read.
+        actual: The value the vehicle reported, or None if it never answered.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        message: str,
+        *,
+        requested: float | None = None,
+        actual: float | None = None,
+    ):
+        self.name = name
+        self.requested = requested
+        self.actual = actual
+        super().__init__(message)
+
+
 class NotArmedError(FlypiError):
     """An action needs the vehicle to be armed, but it is disarmed."""

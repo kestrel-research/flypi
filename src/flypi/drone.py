@@ -17,6 +17,7 @@ import contextlib
 import difflib
 import logging
 import math
+import struct
 import threading
 import time
 from collections import deque
@@ -37,6 +38,7 @@ from .errors import (
     FlypiError,
     ModeError,
     NotArmedError,
+    ParamError,
     WaitTimeout,
 )
 from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry, Velocity
@@ -70,6 +72,9 @@ _TEMPORARILY_REJECTED = object()  # sentinel returned by Drone._await_ack
 _GOTO_ATTEMPTS = 3  # times a position target is sent before giving up on its echo
 _ECHO_WAIT = 1.0  # seconds to wait for POSITION_TARGET_GLOBAL_INT after each attempt
 _ECHO_LATLON_TOLERANCE = 20  # 1e-7 degree units (about 2 cm per unit)
+_PARAM_ATTEMPTS = 3  # times a parameter request is sent before giving up on the answer
+_PARAM_WAIT = 1.0  # seconds to wait for PARAM_VALUE after each attempt
+_PARAM_NAME_LEN = 16  # MAVLink param_id size; exactly 16 characters has no null terminator
 # SET_POSITION_TARGET_GLOBAL_INT: use the position only; let the autopilot pick yaw.
 _POSITION_ONLY_MASK = (
     mavlink.POSITION_TARGET_TYPEMASK_VX_IGNORE
@@ -205,6 +210,7 @@ class Drone:
         # (component, id) -> (time the last chunk arrived, chunks so far)
         self._statustext_chunks: dict[tuple[int, int], tuple[float, list[str]]] = {}
         self._position_target: tuple[float, Any] | None = None  # (received_at, message)
+        self._param_values: dict[str, tuple[float, float]] = {}  # name -> (received_at, value)
         self._thread_error: BaseException | None = None
         self._source_system: int = getattr(link, "source_system", 0) or 0
         self._source_component: int = getattr(link, "source_component", 0) or 0
@@ -612,6 +618,100 @@ class Drone:
             timeout=timeout,
         )
 
+    def get_param(self, name: str) -> float:
+        """Read a vehicle parameter.
+
+        Asks the vehicle for ``name`` and waits for its answer, asking again up
+        to twice if none arrives.
+
+        Args:
+            name: The parameter name, for example ``"RTL_ALT"``. At most 16
+                printable ASCII characters.
+
+        Returns:
+            The value as a float. MAVLink carries every parameter as a float.
+            ArduPilot casts integer parameters to float; PX4 sends integer
+            parameters byte-wise, so only its float parameters read correctly.
+
+        Raises:
+            ValueError: ``name`` is not a valid parameter name.
+            ParamError: The vehicle never answered. ArduPilot does not answer
+                for a name it does not know, so check the spelling.
+        """
+        name = _check_param_name(name)
+        ts, tc = self.target_system, self.target_component
+
+        def send(mav: Any) -> None:
+            mav.param_request_read_send(ts, tc, name.encode("ascii"), -1)
+
+        for _ in range(_PARAM_ATTEMPTS):
+            sent_at = time.monotonic()
+            self._send(send)
+            value = self._wait_for_param(name, sent_at, _PARAM_WAIT)
+            if value is not None:
+                return value
+        raise ParamError(
+            name,
+            f"The vehicle did not answer a request for parameter {name!r} "
+            f"({_PARAM_ATTEMPTS} attempts). Check the name: ArduPilot stays silent "
+            "about parameters it does not have.",
+        )
+
+    def set_param(self, name: str, value: float) -> None:
+        """Write a vehicle parameter and wait until the vehicle confirms it.
+
+        The vehicle answers a write with the value it actually stored. flypi
+        compares that with ``value`` (as a 32-bit float, the type MAVLink uses)
+        and sends again, up to twice, if no answer arrives.
+
+        Args:
+            name: The parameter name, for example ``"RTL_ALT"``. At most 16
+                printable ASCII characters.
+            value: The new value. It must be a finite number that fits in a
+                32-bit float. Integer parameters are sent as floats, which
+                ArduPilot accepts. PX4 stores integer parameters byte-wise, so
+                only its float parameters can be written.
+
+        Raises:
+            ValueError: ``name`` is not a valid parameter name, or ``value`` is
+                not finite or does not fit in a 32-bit float.
+            TypeError: ``value`` is not a number.
+            ParamError: The vehicle never confirmed the write, or stored a
+                different value (it clamped or rejected the one sent). The
+                error carries the value the vehicle reported in ``actual``.
+        """
+        name = _check_param_name(name)
+        requested = _check_param_value(value)
+        expected = _to_float32(requested)
+        ts, tc = self.target_system, self.target_component
+
+        def send(mav: Any) -> None:
+            mav.param_set_send(
+                ts, tc, name.encode("ascii"), requested, mavlink.MAV_PARAM_TYPE_REAL32
+            )
+
+        for _ in range(_PARAM_ATTEMPTS):
+            sent_at = time.monotonic()
+            self._send(send)
+            actual = self._wait_for_param(name, sent_at, _PARAM_WAIT)
+            if actual is None:
+                continue
+            if math.isclose(actual, expected, rel_tol=1e-6, abs_tol=1e-9):
+                return
+            raise ParamError(
+                name,
+                f"The vehicle stored {name!r} as {actual:g} instead of {requested:g}: "
+                "it clamped or rejected the value.",
+                requested=requested,
+                actual=actual,
+            )
+        raise ParamError(
+            name,
+            f"The vehicle did not confirm {name!r} = {requested:g} ({_PARAM_ATTEMPTS} attempts). "
+            "Check the name: ArduPilot stays silent about parameters it does not have.",
+            requested=requested,
+        )
+
     def wait_until(
         self,
         condition: Callable[[Telemetry], bool],
@@ -923,6 +1023,20 @@ class Drone:
                 target = self._position_target
                 if target is not None and target[0] >= since:
                     return target[1]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._cond.wait(min(remaining, 0.1))
+
+    def _wait_for_param(self, name: str, since: float, timeout: float) -> float | None:
+        """Return the first PARAM_VALUE for ``name`` received after ``since``, or None."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                self._check_alive()
+                entry = self._param_values.get(name)
+                if entry is not None and entry[0] >= since:
+                    return entry[1]
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
@@ -1307,6 +1421,11 @@ class Drone:
             self._handle_statustext(msg)
         elif mtype == "POSITION_TARGET_GLOBAL_INT":
             self._position_target = (time.monotonic(), msg)
+        elif mtype == "PARAM_VALUE":
+            self._param_values[_decode_param_id(msg.param_id)] = (
+                time.monotonic(),
+                float(msg.param_value),
+            )
         elif mtype == "HOME_POSITION":
             self._home = HomePosition(
                 lat=msg.latitude / 1e7,
@@ -1457,6 +1576,48 @@ def _check_lat_lon(lat: float, lon: float) -> None:
         raise ValueError(f"lat must be between -90 and 90 degrees, got {lat!r}")
     if not (math.isfinite(lon) and -180.0 <= lon <= 180.0):
         raise ValueError(f"lon must be between -180 and 180 degrees, got {lon!r}")
+
+
+def _check_param_name(name: str) -> str:
+    ok = (
+        isinstance(name, str)
+        and 1 <= len(name) <= _PARAM_NAME_LEN
+        and name.isascii()
+        and name.isprintable()
+        and " " not in name
+    )
+    if not ok:
+        raise ValueError(
+            f"parameter name must be 1 to {_PARAM_NAME_LEN} printable ASCII characters "
+            f"without spaces, got {name!r}"
+        )
+    return name
+
+
+def _check_param_value(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"parameter value must be a number, got {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"parameter value must be finite, got {value!r}")
+    try:
+        _to_float32(result)
+    except OverflowError:
+        raise ValueError(f"parameter value does not fit in a 32-bit float, got {value!r}") from None
+    return result
+
+
+def _to_float32(value: float) -> float:
+    """``value`` rounded to the 32-bit float MAVLink carries."""
+    result: float = struct.unpack("<f", struct.pack("<f", value))[0]
+    return result
+
+
+def _decode_param_id(raw: Any) -> str:
+    """A PARAM_VALUE ``param_id``, cut at the first null (a 16-character name has none)."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = bytes(raw).decode("ascii", errors="replace")
+    return str(raw).split("\0", 1)[0]
 
 
 def _offset_position(lat: float, lon: float, north: float, east: float) -> tuple[float, float]:
