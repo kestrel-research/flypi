@@ -152,7 +152,7 @@ To keep a copy of a flight for later, `examples/log_telemetry.py` connects (it n
 ### Custom MAVLink messages
 
 To read MAVLink messages that flypi does not parse into `Telemetry` (such as
-`RANGEFINDER`, `DISTANCE_SENSOR`, `RC_CHANNELS`, or `ESC_TELEMETRY`), register
+`RANGEFINDER`, `DISTANCE_SENSOR`, `RC_CHANNELS`, or `BATTERY_STATUS`), register
 a listener with `drone.on_message()`. Pass `"*"` to receive every message from
 the vehicle:
 
@@ -171,7 +171,8 @@ delays telemetry and heartbeats and logs a warning above 50 ms; exceptions are
 caught and logged). Do not call flypi commands or waits (such as `set_mode()`,
 `land()`, or `wait_until()`) from inside a callback — they raise `RuntimeError`
 immediately instead of deadlocking the link; set a flag or push to a queue and
-act on it from your main thread. On ArduPilot, `connect()` requests
+act on it from your main thread. Calling `drone.close()` from inside a callback
+is safe, though. On ArduPilot, `connect()` requests
 `MAV_DATA_STREAM_ALL` at 4 Hz so messages like `RC_CHANNELS` and `RANGEFINDER`
 usually arrive automatically; on PX4, or for messages outside the standard
 streams, a listener only fires if the vehicle is already streaming that

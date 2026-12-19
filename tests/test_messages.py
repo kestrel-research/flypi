@@ -212,6 +212,27 @@ def test_on_message_rejects_empty_msg_type(fly):
         drone.on_message("   ", lambda _: None)
 
 
+def test_on_message_rejects_unknown_msg_type_with_suggestion(fly):
+    drone, _ = fly()
+    with pytest.raises(ValueError, match="RANGEFINDER"):
+        drone.on_message("RANGEFNDER", lambda _: None)
+
+
+def test_on_message_rejects_unknown_msg_type_without_suggestion(fly):
+    drone, _ = fly()
+    with pytest.raises(ValueError, match="Unknown MAVLink message 'BANANA'") as excinfo:
+        drone.on_message("BANANA", lambda _: None)
+    assert "Did you mean" not in str(excinfo.value)
+
+
+def test_on_message_accepts_lowercase_and_wildcard(fly):
+    drone, _ = fly()
+    remove_lower = drone.on_message("rc_channels", lambda _: None)
+    remove_wildcard = drone.on_message("*", lambda _: None)
+    remove_lower()
+    remove_wildcard()
+
+
 def test_calling_commands_or_waits_from_callback_raises_runtime_error_without_deadlock(fly):
     drone, vehicle = fly()
     command_errors: list[Exception] = []

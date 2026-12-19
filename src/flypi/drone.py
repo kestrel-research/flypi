@@ -44,6 +44,8 @@ from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry
 mavlink = mavutil.mavlink
 log = logging.getLogger("flypi")
 
+_MAVLINK_MESSAGE_NAMES = frozenset(cls.msgname for cls in mavlink.mavlink_map.values())
+
 DEFAULT_ADDRESS = "udp:127.0.0.1:14550"
 """Where ArduPilot SITL (via MAVProxy) and PX4 SITL send MAVLink by default."""
 
@@ -642,7 +644,7 @@ class Drone:
 
         Useful for messages flypi does not parse into :attr:`telemetry`, such as
         ``"RANGEFINDER"``, ``"DISTANCE_SENSOR"``, ``"RC_CHANNELS"`` or
-        ``"ESC_TELEMETRY"``. Pass ``"*"`` to receive every message from the
+        ``"BATTERY_STATUS"``. Pass ``"*"`` to receive every message from the
         vehicle (for logging or debugging).
 
         Example::
@@ -661,8 +663,10 @@ class Drone:
         the link thread is the thread that reads replies, so doing so raises
         :class:`RuntimeError` immediately rather than deadlocking the link. Set
         a flag or put an item on a queue and act on it from your main thread
-        instead. Any exception raised by a callback is caught and logged so it
-        cannot stop the link.
+        instead. Calling :meth:`close` from a callback is safe, though: it
+        closes the connection without waiting for the link thread. Any
+        exception raised by a callback is caught and logged so it cannot stop
+        the link.
 
         Note:
             On ArduPilot, :func:`connect` also sends ``REQUEST_DATA_STREAM`` for
@@ -683,11 +687,16 @@ class Drone:
             more than once is safe.
 
         Raises:
-            ValueError: if ``msg_type`` is empty.
+            ValueError: if ``msg_type`` is empty or is not a known MAVLink
+                message name (or ``"*"``).
         """
         key = msg_type.strip().upper()
         if not key:
             raise ValueError("msg_type must be a MAVLink message name or '*'")
+        if key != "*" and key not in _MAVLINK_MESSAGE_NAMES:
+            matches = difflib.get_close_matches(key, _MAVLINK_MESSAGE_NAMES, n=1)
+            suggestion = f" Did you mean '{matches[0]}'?" if matches else ""
+            raise ValueError(f"Unknown MAVLink message {key!r}.{suggestion}")
         token = object()
         with self._listeners_lock:
             self._listeners.setdefault(key, []).append((token, callback))
