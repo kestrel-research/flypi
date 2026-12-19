@@ -22,6 +22,11 @@ All notable changes to flypi are documented here. The format follows
 - `examples/log_telemetry.py`: logs telemetry to a CSV file (one row per interval,
   `--out`/`--rate` options) until Ctrl+C.
 
+### Changed
+- `Drone.on_message()` now rejects unknown MAVLink message names with a `ValueError`
+  (suggesting the closest known name when there is one) instead of registering a listener
+  that could never fire. `"*"` and known names, in any case, are still accepted.
+
 ### Fixed
 - Status text whose length is an exact multiple of 50 characters is now published: its last
   chunk is a full chunk, so nothing marked the end and the text stayed buffered until its id
