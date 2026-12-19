@@ -104,6 +104,8 @@ class FakeVehicle(threading.Thread):
         params: dict[str, float] | None = None,
         drop_param_echoes: int = 0,
         param_limits: dict[str, tuple[float, float]] | None = None,
+        stale_param_values: dict[str, tuple[float, str]] | None = None,
+        foreign_param_values: dict[str, float] | None = None,
     ) -> None:
         super().__init__(daemon=True)
         self.port = port
@@ -151,6 +153,11 @@ class FakeVehicle(threading.Thread):
         self.params = dict(params or {})  # parameter table; unknown names get no answer
         self.drop_param_echoes = drop_param_echoes  # swallow the first N PARAM_VALUE answers
         self.param_limits = dict(param_limits or {})  # name -> (min, max): stored value is clamped
+        # name -> (old value, "before" | "after"): a second GCS makes the vehicle
+        # re-broadcast an old value just before or just after the real echo.
+        self.stale_param_values = dict(stale_param_values or {})
+        # name -> value: a gimbal (component 154) answers with a parameter of the same name.
+        self.foreign_param_values = dict(foreign_param_values or {})
         self.param_sets_received = 0
         self.param_reads_received = 0
         self.heartbeats_enabled = True
@@ -373,12 +380,24 @@ class FakeVehicle(threading.Thread):
         return str(raw).split("\0")[0]
 
     def _send_param_value(self, name: str) -> None:
+        foreign = self.foreign_param_values.get(name)
+        if foreign is not None:
+            self._param_value_from(self._gimbal, name, foreign)
         if self.drop_param_echoes > 0:
             self.drop_param_echoes -= 1
             return
-        self.conn.mav.param_value_send(
+        stale = self.stale_param_values.get(name)
+        if stale is not None and stale[1] == "before":
+            self._param_value_from(self.conn.mav, name, stale[0])
+            time.sleep(0.05)  # far enough apart that a waiter sees the stale one first
+        self._param_value_from(self.conn.mav, name, self.params[name])
+        if stale is not None and stale[1] == "after":
+            self._param_value_from(self.conn.mav, name, stale[0])
+
+    def _param_value_from(self, mav: Any, name: str, value: float) -> None:
+        mav.param_value_send(
             name.encode("ascii"),
-            self.params[name],
+            value,
             mavlink.MAV_PARAM_TYPE_REAL32,
             len(self.params),
             list(self.params).index(name),

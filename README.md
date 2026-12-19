@@ -213,8 +213,12 @@ drone.set_param("RTL_ALT", 2000)  # cm on ArduCopter; waits for the vehicle to c
 `get_param()` returns the value as a float. `set_param()` is confirmed like the
 other commands: the vehicle answers a write with the value it stored, flypi
 compares it with what you sent, and sends again if the answer was lost. If the
-vehicle clamped or rejected the value, or never answered, both raise
-`ParamError` (its `actual` attribute holds the value the vehicle reported).
+vehicle rounded or refused the value, or never answered, both raise
+`ParamError` (its `actual` attribute holds the last value the vehicle reported).
+MAVLink carries parameters as 32-bit floats, so whole numbers above 2**24
+(16,777,216) lose precision. Only the autopilot's answers count: parameters of a
+gimbal or camera on the same vehicle are ignored, and a stale answer another
+ground station triggered does not make a successful write fail.
 ArduPilot stays silent about names it does not have, so a typo also ends in
 `ParamError` after about three seconds.
 

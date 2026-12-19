@@ -82,7 +82,7 @@ class ParamError(FlypiError):
 
     Raised when the vehicle does not answer (ArduPilot stays silent about
     unknown parameter names), or when it stored a different value than the one
-    sent (it clamped or rejected it).
+    sent (it rounded or refused it).
 
     Attributes:
         name: The parameter name.

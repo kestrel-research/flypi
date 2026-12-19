@@ -81,7 +81,7 @@ def test_set_param_that_never_echoes_raises(fly, fast_params):
     assert vehicle.param_sets_received == drone_module._PARAM_ATTEMPTS
 
 
-def test_clamped_value_raises_and_reports_the_stored_value(fly):
+def test_clamped_value_raises_and_reports_the_stored_value(fly, fast_params):
     drone, vehicle = fly(params=PARAMS, param_limits={"RTL_ALT": (200.0, 8000.0)})
     with pytest.raises(flypi.ParamError, match="8000") as info:
         drone.set_param("RTL_ALT", 99999)
@@ -115,3 +115,29 @@ def test_other_params_are_not_confused_with_the_requested_one(fly):
     assert drone.get_param("WPNAV_SPEED") == 500.0
     assert drone.get_param("FS_GCS_ENABLE") == 0.0
     assert drone.get_param("RTL_ALT") == 1500.0
+
+
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_stale_echo_does_not_fail_a_write_that_succeeded(fly, fast_params, order):
+    # A second GCS makes the vehicle re-broadcast the old value around our echo.
+    drone, vehicle = fly(params=PARAMS, stale_param_values={"RTL_ALT": (1500.0, order)})
+    drone.set_param("RTL_ALT", 2000)
+    assert vehicle.params["RTL_ALT"] == 2000.0
+    assert vehicle.param_sets_received == 1
+
+
+def test_get_param_ignores_a_parameter_from_another_component(fly, fast_params):
+    # A gimbal on the same system answers first with its own RTL_ALT.
+    drone, _ = fly(params=PARAMS, foreign_param_values={"RTL_ALT": 7.0})
+    assert drone.get_param("RTL_ALT") == 1500.0
+
+
+def test_set_param_is_not_confirmed_by_another_component(fly, fast_params):
+    drone, vehicle = fly(
+        params=PARAMS,
+        drop_param_echoes=99,  # the autopilot's own echoes are lost
+        foreign_param_values={"RTL_ALT": 2000.0},  # a gimbal "confirms" the new value
+    )
+    with pytest.raises(flypi.ParamError, match="did not confirm"):
+        drone.set_param("RTL_ALT", 2000)
+    assert vehicle.param_sets_received == 3  # resent, because only the autopilot counts

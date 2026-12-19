@@ -74,6 +74,7 @@ _ECHO_WAIT = 1.0  # seconds to wait for POSITION_TARGET_GLOBAL_INT after each at
 _ECHO_LATLON_TOLERANCE = 20  # 1e-7 degree units (about 2 cm per unit)
 _PARAM_ATTEMPTS = 3  # times a parameter request is sent before giving up on the answer
 _PARAM_WAIT = 1.0  # seconds to wait for PARAM_VALUE after each attempt
+_PARAM_HISTORY = 8  # recent PARAM_VALUE echoes kept per name, to ride out stale ones
 _PARAM_NAME_LEN = 16  # MAVLink param_id size; exactly 16 characters has no null terminator
 # SET_POSITION_TARGET_GLOBAL_INT: use the position only; let the autopilot pick yaw.
 _POSITION_ONLY_MASK = (
@@ -210,7 +211,7 @@ class Drone:
         # (component, id) -> (time the last chunk arrived, chunks so far)
         self._statustext_chunks: dict[tuple[int, int], tuple[float, list[str]]] = {}
         self._position_target: tuple[float, Any] | None = None  # (received_at, message)
-        self._param_values: dict[str, tuple[float, float]] = {}  # name -> (received_at, value)
+        self._param_values: dict[str, list[tuple[float, float]]] = {}  # name -> recent (at, value)
         self._thread_error: BaseException | None = None
         self._source_system: int = getattr(link, "source_system", 0) or 0
         self._source_component: int = getattr(link, "source_component", 0) or 0
@@ -669,15 +670,17 @@ class Drone:
                 printable ASCII characters.
             value: The new value. It must be a finite number that fits in a
                 32-bit float. Integer parameters are sent as floats, which
-                ArduPilot accepts. PX4 stores integer parameters byte-wise, so
-                only its float parameters can be written.
+                ArduPilot accepts. MAVLink carries parameters as 32-bit
+                floats, so whole numbers above 2**24 (16,777,216) lose
+                precision. PX4 stores integer parameters byte-wise, so only its
+                float parameters can be written.
 
         Raises:
             ValueError: ``name`` is not a valid parameter name, or ``value`` is
                 not finite or does not fit in a 32-bit float.
             TypeError: ``value`` is not a number.
             ParamError: The vehicle never confirmed the write, or stored a
-                different value (it clamped or rejected the one sent). The
+                different value (it rounded or refused the one sent). The
                 error carries the value the vehicle reported in ``actual``.
         """
         name = _check_param_name(name)
@@ -693,15 +696,16 @@ class Drone:
         for _ in range(_PARAM_ATTEMPTS):
             sent_at = time.monotonic()
             self._send(send)
-            actual = self._wait_for_param(name, sent_at, _PARAM_WAIT)
+            actual = self._wait_for_param(name, sent_at, _PARAM_WAIT, expected)
             if actual is None:
                 continue
-            if math.isclose(actual, expected, rel_tol=1e-6, abs_tol=1e-9):
+            if _param_equal(actual, expected):
                 return
+            # The vehicle answered, but never with our value: do not send again.
             raise ParamError(
                 name,
                 f"The vehicle stored {name!r} as {actual:g} instead of {requested:g}: "
-                "it clamped or rejected the value.",
+                "it rounded or refused the value.",
                 requested=requested,
                 actual=actual,
             )
@@ -1028,18 +1032,31 @@ class Drone:
                     return None
                 self._cond.wait(min(remaining, 0.1))
 
-    def _wait_for_param(self, name: str, since: float, timeout: float) -> float | None:
-        """Return the first PARAM_VALUE for ``name`` received after ``since``, or None."""
+    def _wait_for_param(
+        self, name: str, since: float, timeout: float, expected: float | None = None
+    ) -> float | None:
+        """Return a PARAM_VALUE for ``name`` received after ``since``, or None.
+
+        Without ``expected``, return the first one that arrives. With it, keep
+        waiting for an echo equal to ``expected``, so a stale PARAM_VALUE (for
+        example one a second ground station triggered) does not end the wait
+        early. If none matches by the deadline, return the last value seen, or
+        None if nothing arrived.
+        """
         deadline = time.monotonic() + timeout
         with self._cond:
             while True:
                 self._check_alive()
-                entry = self._param_values.get(name)
-                if entry is not None and entry[0] >= since:
-                    return entry[1]
+                seen = [v for at, v in self._param_values.get(name, ()) if at >= since]
+                if seen:
+                    if expected is None:
+                        return seen[0]
+                    for value in seen:
+                        if _param_equal(value, expected):
+                            return value
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return None
+                    return seen[-1] if seen else None
                 self._cond.wait(min(remaining, 0.1))
 
     def _target_matches(self, echo: Any, lat_i: int, lon_i: int, alt_rel: float) -> bool:
@@ -1422,10 +1439,11 @@ class Drone:
         elif mtype == "POSITION_TARGET_GLOBAL_INT":
             self._position_target = (time.monotonic(), msg)
         elif mtype == "PARAM_VALUE":
-            self._param_values[_decode_param_id(msg.param_id)] = (
-                time.monotonic(),
-                float(msg.param_value),
-            )
+            # Gimbals and cameras have their own parameters; only the autopilot's count.
+            if msg.get_srcComponent() == self.target_component:
+                seen = self._param_values.setdefault(_decode_param_id(msg.param_id), [])
+                seen.append((time.monotonic(), float(msg.param_value)))
+                del seen[:-_PARAM_HISTORY]
         elif mtype == "HOME_POSITION":
             self._home = HomePosition(
                 lat=msg.latitude / 1e7,
@@ -1576,6 +1594,10 @@ def _check_lat_lon(lat: float, lon: float) -> None:
         raise ValueError(f"lat must be between -90 and 90 degrees, got {lat!r}")
     if not (math.isfinite(lon) and -180.0 <= lon <= 180.0):
         raise ValueError(f"lon must be between -180 and 180 degrees, got {lon!r}")
+
+
+def _param_equal(a: float, b: float) -> bool:
+    return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
 
 
 def _check_param_name(name: str) -> str:
