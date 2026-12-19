@@ -7,6 +7,11 @@ All notable changes to flypi are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `Drone.get_param(name)` and `Drone.set_param(name, value)`, and the `ParamError` exception.
+  `set_param()` is confirmed: it waits for the vehicle to echo the stored value and sends again
+  if the echo is lost. A rounded or refused value, or no answer, raises `ParamError`.
+  Only the autopilot component's `PARAM_VALUE` counts, and stale echoes do not cause false errors.
+  ArduPilot is fully supported; PX4 works for float parameters only.
 - `Drone.on_message(msg_type, callback)`: registers a thread-safe listener for any MAVLink
   message from the vehicle (or `"*"` for all messages) and returns an idempotent `remove()`
   callable. Callback exceptions are caught and logged without stopping the link thread, and
