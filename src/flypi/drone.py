@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import importlib
 import logging
 import math
 import threading
@@ -44,7 +45,16 @@ from .telemetry import GPS, Attitude, Battery, HomePosition, Position, Telemetry
 mavlink = mavutil.mavlink
 log = logging.getLogger("flypi")
 
-_MAVLINK_MESSAGE_NAMES = frozenset(cls.msgname for cls in mavlink.mavlink_map.values())
+# Build from the MAVLink 2 version of the current dialect: mavutil.mavlink is
+# the MAVLink 1 dialect at import time, but real vehicles speak MAVLink 2, so
+# names that only exist there (e.g. ODOMETRY) must be accepted too. The v2 set
+# is a superset and respects MAVLINK_DIALECT via mavutil.current_dialect.
+_MAVLINK_MESSAGE_NAMES = frozenset(
+    cls.msgname
+    for cls in importlib.import_module(
+        f"pymavlink.dialects.v20.{mavutil.current_dialect}"
+    ).mavlink_map.values()
+)
 
 DEFAULT_ADDRESS = "udp:127.0.0.1:14550"
 """Where ArduPilot SITL (via MAVProxy) and PX4 SITL send MAVLink by default."""

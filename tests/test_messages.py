@@ -225,6 +225,14 @@ def test_on_message_rejects_unknown_msg_type_without_suggestion(fly):
     assert "Did you mean" not in str(excinfo.value)
 
 
+def test_on_message_accepts_mavlink2_only_msg_type(fly):
+    # ODOMETRY exists only in the MAVLink 2 dialect; real ArduPilot/PX4
+    # vehicles send it, so it must not be rejected as unknown.
+    drone, _ = fly()
+    remove = drone.on_message("ODOMETRY", lambda _: None)
+    remove()
+
+
 def test_on_message_accepts_lowercase_and_wildcard(fly):
     drone, _ = fly()
     remove_lower = drone.on_message("rc_channels", lambda _: None)
