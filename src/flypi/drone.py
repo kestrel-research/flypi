@@ -23,7 +23,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 
 from pymavlink import mavutil
 
@@ -101,6 +101,23 @@ _POSITION_ONLY_MASK = (
 )
 _RELATIVE_FRAMES = frozenset(
     {mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT_INT}
+)
+
+# Messages that only the autopilot may write into telemetry. A gimbal, a camera
+# or a companion computer on the same system sends some of the same messages,
+# and its values are its own: a gimbal tilted by a radian would otherwise make
+# the vehicle read about 57 degrees. Listeners still see every message.
+_TELEMETRY_FROM_AUTOPILOT: Final = frozenset(
+    {
+        "GLOBAL_POSITION_INT",
+        "VFR_HUD",
+        "ATTITUDE",
+        "SYS_STATUS",
+        "GPS_RAW_INT",
+        "POSITION_TARGET_GLOBAL_INT",
+        "HOME_POSITION",
+        "PARAM_VALUE",
+    }
 )
 _AMSL_FRAMES = frozenset({mavlink.MAV_FRAME_GLOBAL, mavlink.MAV_FRAME_GLOBAL_INT})
 
@@ -1415,6 +1432,11 @@ class Drone:
         mtype = msg.get_type()
         if mtype == "BAD_DATA" or msg.get_srcSystem() != self.target_system:
             return False
+        if mtype in _TELEMETRY_FROM_AUTOPILOT and msg.get_srcComponent() != self.target_component:
+            # Another component on the vehicle's system, like a gimbal, a camera
+            # or a companion computer: not the vehicle's own telemetry. True, so
+            # a listener for the message still gets it.
+            return True
         if mtype == "HEARTBEAT":
             if msg.get_srcComponent() == self.target_component:
                 self._handle_heartbeat(msg)
@@ -1458,11 +1480,9 @@ class Drone:
         elif mtype == "POSITION_TARGET_GLOBAL_INT":
             self._position_target = (time.monotonic(), msg)
         elif mtype == "PARAM_VALUE":
-            # Gimbals and cameras have their own parameters; only the autopilot's count.
-            if msg.get_srcComponent() == self.target_component:
-                seen = self._param_values.setdefault(_decode_param_id(msg.param_id), [])
-                seen.append((time.monotonic(), float(msg.param_value)))
-                del seen[:-_PARAM_HISTORY]
+            seen = self._param_values.setdefault(_decode_param_id(msg.param_id), [])
+            seen.append((time.monotonic(), float(msg.param_value)))
+            del seen[:-_PARAM_HISTORY]
         elif mtype == "HOME_POSITION":
             self._home = HomePosition(
                 lat=msg.latitude / 1e7,

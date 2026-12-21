@@ -40,6 +40,12 @@ All notable changes to flypi are documented here. The format follows
   command publishes what is still arriving so the reason reaches the error message.
 - Discard incomplete status text when a chunk is missing or a new message reuses its ID.
 - Close the connection when a message listener calls `Drone.close()`.
+- Take telemetry from the autopilot component only: a gimbal, camera or companion computer
+  on the same system sends some of the same messages, and its values no longer replace the
+  vehicle's in `telemetry` (`ATTITUDE`, `GLOBAL_POSITION_INT`, `VFR_HUD`, `SYS_STATUS`,
+  `GPS_RAW_INT`, `POSITION_TARGET_GLOBAL_INT`, `HOME_POSITION` and `PARAM_VALUE`). The
+  messages still reach `on_message()` listeners, and `STATUSTEXT` is still taken from every
+  component.
 - Windows: UDP `ConnectionResetError` no longer breaks `connect()` or the link thread.
 
 ## [0.2.0] - 2026-11-28

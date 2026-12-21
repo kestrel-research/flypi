@@ -76,6 +76,73 @@ def test_gimbal_ack_is_not_mistaken_for_the_autopilots(fly):
     assert drone.armed
 
 
+def test_a_gimbal_attitude_does_not_replace_the_vehicle_attitude(fly):
+    drone, _ = fly()
+    drone.wait_ready(timeout=5)
+    before = drone.telemetry.attitude.roll
+    assert before is not None
+
+    gimbal_attitude = SimpleNamespace(
+        get_type=lambda: "ATTITUDE",
+        get_srcSystem=lambda: 1,
+        get_srcComponent=lambda: 154,
+        roll=1.0,  # ~57 degrees
+        pitch=0.0,
+        yaw=0.0,
+    )
+    with drone._cond:
+        drone._handle(gimbal_attitude)
+
+    assert drone.telemetry.attitude.roll == before
+
+
+def test_a_gimbal_position_does_not_replace_the_vehicle_position(fly):
+    drone, _ = fly()
+    drone.wait_ready(timeout=5)
+    before = drone.telemetry.position.lat
+    speed = drone.telemetry.velocity.north
+    assert before is not None
+
+    gimbal_position = SimpleNamespace(
+        get_type=lambda: "GLOBAL_POSITION_INT",
+        get_srcSystem=lambda: 1,
+        get_srcComponent=lambda: 154,
+        lat=-337_000_000,  # 33.7 degrees south
+        lon=1_512_000_000,
+        alt=50_000,
+        relative_alt=10_000,
+        hdg=0,
+        vx=100,
+        vy=100,
+        vz=0,
+    )
+    with drone._cond:
+        assert drone._handle(gimbal_position)
+
+    assert drone.telemetry.position.lat == before
+    assert drone.telemetry.velocity.north == speed
+
+
+def test_a_gimbals_message_still_reaches_a_listener(fly):
+    drone, _ = fly()
+    drone.wait_ready(timeout=5)
+    before = drone.telemetry.attitude.roll
+
+    gimbal_attitude = SimpleNamespace(
+        get_type=lambda: "ATTITUDE",
+        get_srcSystem=lambda: 1,
+        get_srcComponent=lambda: 154,
+        roll=1.0,
+        pitch=0.0,
+        yaw=0.0,
+    )
+    with drone._cond:
+        # True is what makes the link thread hand the message to the listeners.
+        assert drone._handle(gimbal_attitude)
+
+    assert drone.telemetry.attitude.roll == before
+
+
 def test_ack_addressed_to_another_gcs_is_ignored(fly):
     drone, _ = fly()
     mine = SimpleNamespace(
