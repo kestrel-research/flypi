@@ -28,7 +28,7 @@ with flypi.connect("udp:127.0.0.1:14550") as drone:
     drone.land()  # waits until landed and disarmed
 ```
 
-> **Status: alpha (v0.1.1).** The API may still change before 1.0.
+> **Status: alpha (v0.3.0).** The API may still change before 1.0.
 > ArduPilot Copter is the primary target. PX4 support is experimental.
 
 ## Install
