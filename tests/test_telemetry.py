@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import pytest
 
@@ -40,6 +41,23 @@ def test_to_dict_carries_values_and_leaves_out_derived_properties():
     assert d["battery"] == {"voltage": 12.6, "current": None, "remaining": 87}
     assert d["gps"] == {"fix_type": 3, "satellites": 12, "hdop": None}
     assert "has_3d_fix" not in d["gps"]
+
+
+def test_to_dict_replaces_nonfinite_values_only_in_the_output():
+    t = Telemetry(
+        heartbeat_age=math.inf,
+        position=Position(lat=-35.0, lon=0.0, alt_rel=math.nan),
+        battery=Battery(current=-math.inf),
+    )
+    d = t.to_dict()
+    json.dumps(d, allow_nan=False)
+    assert d["heartbeat_age"] is None
+    assert d["position"]["alt_rel"] is None
+    assert d["battery"]["current"] is None
+    assert d["position"]["lat"] == -35.0
+    assert d["position"]["lon"] == 0.0
+    assert math.isnan(t.position.alt_rel)
+    assert t.battery.current == -math.inf
 
 
 def test_to_dict_returns_a_copy():
