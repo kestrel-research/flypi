@@ -33,6 +33,7 @@ All notable changes to flypi are documented here. The format follows
   that could never fire. `"*"` and known names, in any case, are still accepted.
 
 ### Fixed
+- `Telemetry.to_dict()` now reports NaN and infinite readings as `None` so the result can be encoded as strict JSON.
 - Status text whose length is an exact multiple of 50 characters is now published: its last
   chunk is a full chunk, so nothing marked the end and the text stayed buffered until its id
   was reused. Pending text is keyed per component, so a gimbal or companion computer message

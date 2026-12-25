@@ -7,6 +7,7 @@ reported yet are ``None``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -136,6 +137,13 @@ class GPS:
         return self.fix_type is not None and self.fix_type >= 3
 
 
+def _json_dict(fields: list[tuple[str, Any]]) -> dict[str, Any]:
+    return {
+        key: None if isinstance(value, float) and not math.isfinite(value) else value
+        for key, value in fields
+    }
+
+
 @dataclass(frozen=True)
 class Telemetry:
     """A snapshot of everything flypi knows about the vehicle."""
@@ -157,11 +165,11 @@ class Telemetry:
 
         Keys are the field names of ``Telemetry`` and of ``position``, ``velocity``,
         ``attitude``, ``battery`` and ``gps``. Values the vehicle has not reported yet
-        are ``None``. Derived properties such as ``gps.has_3d_fix`` are not included,
-        so the dict holds exactly the data received from the vehicle.
+        are ``None``, as are NaN and positive or negative infinity. Derived properties
+        such as ``gps.has_3d_fix`` are not included.
 
         Example:
             >>> json.dumps(drone.telemetry.to_dict())  # doctest: +SKIP
             '{"armed": false, "mode": "STABILIZE", ...}'
         """
-        return asdict(self)
+        return asdict(self, dict_factory=_json_dict)
