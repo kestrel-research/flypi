@@ -178,6 +178,10 @@ usually arrive automatically; on PX4, or for messages outside the standard
 streams, a listener only fires if the vehicle is already streaming that
 message.
 
+`examples/rc_switch.py` shows the pattern end to end: the callback only reads
+an RC channel and queues the switch edge, and the main thread acts on it
+(switching to LOITER, without arming).
+
 ### Going somewhere
 
 ```python
