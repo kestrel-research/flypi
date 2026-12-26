@@ -149,6 +149,8 @@ To log or send a snapshot, `t.to_dict()` returns a nested dict that `json.dumps`
 
 To keep a copy of a flight for later, `examples/log_telemetry.py` connects (it never arms the vehicle) and writes one CSV row per interval to `flight.csv` until Ctrl+C.
 
+To check vehicle status and ArduPilot failsafe parameters before flying without arming, run `examples/preflight_check.py`.
+
 ### Custom MAVLink messages
 
 To read MAVLink messages that flypi does not parse into `Telemetry` (such as
