@@ -26,6 +26,9 @@ All notable changes to flypi are documented here. The format follows
   `flypi._geo` and is shared with `Drone.goto()`.
 - `examples/log_telemetry.py`: logs telemetry to a CSV file (one row per interval,
   `--out`/`--rate` options) until Ctrl+C.
+- `examples/rc_switch.py`: triggers an action from an RC switch via
+  `on_message("RC_CHANNELS", ...)`; the callback only queues the switch edge
+  and the main thread acts on it (`--channel`/`--threshold` options).
 
 ### Changed
 - `Drone.on_message()` now rejects unknown MAVLink message names with a `ValueError`
