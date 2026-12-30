@@ -34,7 +34,8 @@ def main() -> int:
             print("Home:     not set yet")
         else:
             dist = pos.distance_to(home.lat, home.lon)
-            print(f"Home:     lat={home.lat} lon={home.lon} (distance={dist:.1f} m)")
+            where = "position unknown" if dist is None else f"distance={dist:.1f} m"
+            print(f"Home:     lat={home.lat} lon={home.lon} ({where})")
 
         print("Failsafes:")
         for name, reason in FAILSAFE_PARAMS:
