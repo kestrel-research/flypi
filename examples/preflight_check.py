@@ -49,7 +49,7 @@ def main() -> int:
                 print(f"  WARNING: {name}={value:g} ({reason})")
                 warnings += 1
             else:
-                print(f"  OK: {name}={value}")
+                print(f"  OK: {name}={value:g}")
 
     if warnings:
         print(f"\nPre-flight check finished with {warnings} warning(s).")
