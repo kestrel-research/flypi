@@ -46,7 +46,7 @@ def main() -> int:
                 continue
 
             if value == 0:
-                print(f"  WARNING: {name}={value} ({reason})")
+                print(f"  WARNING: {name}={value:g} ({reason})")
                 warnings += 1
             else:
                 print(f"  OK: {name}={value}")
